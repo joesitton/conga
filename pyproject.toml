@@ -2,6 +2,9 @@
 name = "conga-cli"
 version = "0.1.0"
 description = "Enforce public-before-private declaration order across Python, Go, JavaScript and TypeScript sources"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "tree-sitter>=0.25",
