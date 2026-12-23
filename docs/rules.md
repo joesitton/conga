@@ -71,7 +71,10 @@ dependency, and `init` functions and same-kind declarations keep their relative
 order.
 
 Calls are matched by name, so two things with the same name can put a helper
-below the wrong caller.
+below the wrong caller. Private helpers that share a name, such as overloads,
+move together.
+
+A fix that would cause a syntax error is refused.
 
 # Configuration
 

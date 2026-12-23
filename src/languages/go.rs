@@ -8,13 +8,15 @@ use crate::model::{FileLayout, Kind, MemberGroup, Unit};
 
 pub fn extract_go(source: &str) -> FileLayout<'_> {
     let tree = parse(tree_sitter_go::LANGUAGE, source);
-    let nodes = Node::root(&tree, source).children();
+    let root = Node::root(&tree, source);
+    let nodes = root.children();
     let types: HashSet<&str> = nodes
         .iter()
         .filter(|node| node.kind() == "type_declaration")
         .flat_map(|&node| type_names(node))
         .collect();
     let mut layout = FileLayout::new(1);
+    layout.has_error = root.has_error();
     for (index, &node) in nodes.iter().enumerate() {
         let span = span_start(&nodes, index, 1)..span_end(&nodes, index);
         let Some(unit) = unit(node, span, &types) else {

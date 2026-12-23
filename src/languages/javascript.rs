@@ -71,7 +71,8 @@ fn extract(language: impl Into<Language>, source: &str) -> FileLayout<'_> {
     let items = items(&nodes);
     let exported = exported_names(&nodes);
     let mut layout = FileLayout::new(1);
-    layout.dynamic = root.has_error().then(|| "the file has a syntax error".to_owned());
+    layout.has_error = root.has_error();
+    layout.dynamic = layout.has_error.then(|| "the file has a syntax error".to_owned());
     layout.entry = exported.is_empty() && !items.iter().any(|item| exports_declaration(item.node));
     layout.statement_count = statement_count(&nodes);
     let mut statements = Vec::new();

@@ -317,27 +317,15 @@ fn calls_outside_members<'a, 's>(layout: &'a FileLayout<'s>, unit: &'a Unit<'s>)
 /// end up in). Helpers nothing calls keep their order after the rest.
 fn stepdown_priority(layout: &FileLayout, indices: &[usize], ranks: &[Option<Rank>], callers: &[Caller]) -> Vec<usize> {
     let units = layout.select(indices);
-    // Of helpers that share a name, the last one counts, in the first one's position.
-    let mut helpers: Vec<usize> = Vec::new();
-    let mut by_name: HashMap<&str, usize> = HashMap::new();
-    for (index, unit) in units.iter().enumerate() {
-        if ranks[index] != Some(Rank::Private) || unit.name.is_empty() {
-            continue;
-        }
-        let position = *by_name.entry(&unit.name).or_insert(helpers.len());
-        if position == helpers.len() {
-            helpers.push(index);
-        } else {
-            helpers[position] = index;
-        }
+    let is_helper = |&index: &usize| ranks[index] == Some(Rank::Private) && !units[index].name.is_empty();
+    let helpers: Vec<usize> = (0..units.len()).filter(is_helper).collect();
+    let mut waiting: HashMap<&str, Vec<usize>> = HashMap::new();
+    for &index in &helpers {
+        waiting.entry(&units[index].name).or_default().push(index);
     }
-    let by_name = by_name
-        .into_iter()
-        .map(|(name, position)| (name, helpers[position]))
-        .collect();
     let mut stepdown = Stepdown {
         units: &units,
-        by_name,
+        waiting,
         position: vec![None; units.len()],
         placed: 0,
     };
@@ -348,7 +336,7 @@ fn stepdown_priority(layout: &FileLayout, indices: &[usize], ranks: &[Option<Ran
         }
     }
     for index in helpers {
-        stepdown.place(index);
+        stepdown.place(&units[index].name);
     }
     let position = stepdown.position.into_iter().enumerate();
     position.map(|(index, position)| position.unwrap_or(index)).collect()
@@ -356,7 +344,8 @@ fn stepdown_priority(layout: &FileLayout, indices: &[usize], ranks: &[Option<Ran
 
 struct Stepdown<'a, 's> {
     units: &'a [&'a Unit<'s>],
-    by_name: HashMap<&'a str, usize>,
+    /// Helpers without a position yet, by name; those that share a name (overloads) stay together.
+    waiting: HashMap<&'a str, Vec<usize>>,
     position: Vec<Option<usize>>,
     placed: usize,
 }
@@ -364,17 +353,21 @@ struct Stepdown<'a, 's> {
 impl Stepdown<'_, '_> {
     fn visit(&mut self, calls: &[&str]) {
         for name in calls {
-            if let Some(&index) = self.by_name.get(name) {
-                self.place(index);
-            }
+            self.place(name);
         }
     }
 
-    fn place(&mut self, index: usize) {
-        if self.position[index].is_none() {
+    /// Give the helpers with this name the next positions, then place what they call.
+    fn place(&mut self, name: &str) {
+        let Some(group) = self.waiting.remove(name) else {
+            return;
+        };
+        for &index in &group {
             self.position[index] = Some(self.placed);
             self.placed += 1;
-            let units = self.units;
+        }
+        let units = self.units;
+        for index in group {
             self.visit(&units[index].calls);
         }
     }

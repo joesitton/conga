@@ -156,7 +156,9 @@ pub fn span_end(siblings: &[Node], index: usize) -> usize {
     for &follower in &siblings[index + 1..] {
         // A comment that starts its line belongs to what is below it, as in `span_start`. It can still be on the row
         // a statement ends on: after a trailing backslash, Python's statements end at the start of the next line.
-        let belongs = is_semicolon(follower) || (follower.kind() == "comment" && !follower.starts_line());
+        let belongs = is_semicolon(follower)
+            || is_line_continuation(follower)
+            || (follower.kind() == "comment" && !follower.starts_line());
         if !belongs || follower.start_row() != end.end_row() {
             break;
         }
@@ -167,6 +169,11 @@ pub fn span_end(siblings: &[Node], index: usize) -> usize {
 
 pub fn is_semicolon(node: Node) -> bool {
     matches!(node.kind(), ";" | "empty_statement")
+}
+
+/// Whether a node is a backslash that ends a line in Python, with its newline.
+pub fn is_line_continuation(node: Node) -> bool {
+    node.kind() == "line_continuation"
 }
 
 /// Names (including attribute and Go selector names) in order of first appearance, for call order.

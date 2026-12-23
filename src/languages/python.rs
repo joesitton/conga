@@ -4,13 +4,19 @@ use std::ops::Range;
 
 use crate::languages::import_names::{Statement, with_import_names};
 use crate::languages::python_names::{dynamic_reason, is_import, statement_names};
-use crate::languages::syntax::{Node, is_semicolon, parse, references, span_end, span_start, unique};
+use crate::languages::syntax::{
+    Node, is_line_continuation, is_semicolon, parse, references, span_end, span_start, unique,
+};
 use crate::model::{FileLayout, Kind, Unit};
 
 pub fn extract_python(source: &str) -> FileLayout<'_> {
     let tree = parse(tree_sitter_python::LANGUAGE, source);
-    let nodes = Node::root(&tree, source).children();
+    let root = Node::root(&tree, source);
+    let nodes = root.children();
     let mut layout = FileLayout::new(2);
+    // Python rejects a file that ends right after a trailing backslash, but the parser accepts it.
+    let ends_in_backslash = |last: &Node| is_line_continuation(*last) && last.end() == source.len();
+    layout.has_error = root.has_error() || nodes.last().is_some_and(ends_in_backslash);
     let mut statements = Vec::new();
     let mut seen_code = false;
     for (index, &node) in nodes.iter().enumerate() {
@@ -40,9 +46,10 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
     layout
 }
 
-/// Whether a child of a module or class body is a statement; a semicolon belongs to the one before it.
+/// Whether a child of a module or class body is a statement; a semicolon or trailing backslash belongs to the one
+/// before it.
 fn is_statement(node: Node) -> bool {
-    node.kind() != "comment" && !is_semicolon(node)
+    node.kind() != "comment" && !is_semicolon(node) && !is_line_continuation(node)
 }
 
 fn is_docstring(node: Node) -> bool {

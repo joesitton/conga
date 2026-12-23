@@ -149,6 +149,39 @@ fn mutually_recursive_helpers_stay_together() {
 }
 
 #[test]
+fn helpers_that_share_a_name_move_together() {
+    let source = concat!(
+        "def run():\n    _b()\n    _a(1)\n\n\n",
+        "@overload\ndef _a(x: int): ...\n\n\n@overload\ndef _a(x: str): ...\n\n\ndef _a(x):\n    _c()\n\n\n",
+        "def _b():\n    pass\n\n\ndef _c():\n    pass\n",
+    );
+
+    let fixed = fix(extract_python, source);
+
+    assert_in_order(
+        &fixed,
+        &["def _b", "def _a(x: int)", "def _a(x: str)", "def _a(x):", "def _c"],
+    );
+    assert_eq!(fix(extract_python, &fixed), fixed);
+}
+
+#[test]
+fn separated_helpers_that_share_a_name_are_brought_together() {
+    let source = concat!(
+        "def run():\n    _a()\n\n\n",
+        "def _a():\n    _b()\n\n\ndef _b():\n    pass\n\n\ndef _a():\n    _c()\n\n\ndef _c():\n    pass\n",
+    );
+
+    let fixed = fix(extract_python, source);
+
+    assert_in_order(
+        &fixed,
+        &["def _a():\n    _b()", "def _a():\n    _c()", "def _b", "def _c"],
+    );
+    assert_eq!(fix(extract_python, &fixed), fixed);
+}
+
+#[test]
 fn python_private_methods_follow_their_caller() {
     let source = concat!(
         "class C:\n",

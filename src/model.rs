@@ -123,6 +123,8 @@ pub struct FileLayout<'s> {
     pub kind_units: Vec<usize>,
     /// Why names cannot be tracked statically (star import, globals()); such files are reported but not fixed.
     pub dynamic: Option<String>,
+    /// Whether the file has a syntax error; a fix must not cause one.
+    pub has_error: bool,
     /// Blank lines the formatter requires around a moved top-level declaration.
     pub blank_lines: usize,
     /// Nothing is public by design (a JS file without exports): functions are only put in call order.
@@ -140,6 +142,7 @@ impl<'s> FileLayout<'s> {
             groups: Vec::new(),
             kind_units: Vec::new(),
             dynamic: None,
+            has_error: false,
             blank_lines,
             entry: false,
             statement_count: 0,

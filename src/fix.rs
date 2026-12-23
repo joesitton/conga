@@ -147,6 +147,9 @@ fn refuse_joined_statements(before: &FileLayout, after: &FileLayout) -> Result<(
             "a moved statement would join the next one; end it with a semicolon, then fix again",
         ));
     }
+    if after.has_error && !before.has_error {
+        return Err(refusal("reordering would cause a syntax error; reorder by hand"));
+    }
     Ok(())
 }
 

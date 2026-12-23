@@ -139,6 +139,19 @@ fn python_comment_below_a_trailing_backslash_belongs_to_the_next_definition() {
 }
 
 #[test]
+fn a_trailing_backslash_after_a_python_import_is_not_code() {
+    assert!(messages(extract_python, "import os \\\n\nimport sys\n").is_empty());
+}
+
+#[test]
+fn a_move_that_would_leave_invalid_python_is_refused() {
+    // Without a final newline, a trailing backslash is only valid above another line.
+    let source = "def _h():\n    pass\n\n\nX = 1 \\\n# about run\ndef run():\n    _h()";
+
+    assert!(refusal(extract_python, source).contains("syntax error"));
+}
+
+#[test]
 fn python_class_statements_that_share_a_line_stay_in_place() {
     let source = "class C:\n    x = 1; y = 2;\n\n    def _h(self): pass;\n\n    def run(self): pass;\n";
 
