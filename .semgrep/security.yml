@@ -1,0 +1,8 @@
+rules:
+  - id: no-create-subprocess-shell-in-tools
+    pattern: asyncio.create_subprocess_shell(...)
+    message: Use create_subprocess_exec + shlex.split instead of create_subprocess_shell
+    severity: ERROR
+    languages: [python]
+
+

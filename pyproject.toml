@@ -1,0 +1,41 @@
+[project]
+name = "module-layout"
+version = "0.1.0"
+description = "Enforce public-before-private declaration order across Python and Go sources"
+requires-python = ">=3.14"
+dependencies = [
+    "tree-sitter>=0.25",
+    "tree-sitter-go>=0.25",
+    "tree-sitter-python>=0.25",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "ty",
+]
+
+[project.scripts]
+module-layout = "module_layout.cli:main"
+
+[build-system]
+requires = ["setuptools>=83.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ty.environment]
+python-version = "3.14"
+python = ".venv"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

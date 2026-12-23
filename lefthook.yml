@@ -1,0 +1,19 @@
+# Git hooks; install them with `make setup`. They only call make targets.
+# `git commit --no-verify` and `git push --no-verify` skip them.
+min_version: 2.2.4
+assert_lefthook_installed: true
+lefthook: uv tool run --from lefthook==2.3.2 lefthook
+
+pre-commit:
+  jobs:
+    - name: staged Python files
+      glob: ["src/**/*.py", "tests/**/*.py"]
+      # One escaped PATHS value, because lefthook strips quotes around its file placeholders.
+      run: >-
+        bash -c 'make format-check lint-ruff lint-layout PATHS="$(printf "%q " "$@")"'
+        _ {staged_files}
+
+pre-push:
+  jobs:
+    - name: all checks
+      run: make lint typecheck test

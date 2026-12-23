@@ -1,0 +1,397 @@
+# Python rules (make lint-semgrep-scan). Fixtures: python.py. `no-nosemgrep` has
+# none: `semgrep --test` always honours `nosemgrep`, so it can't see its own match.
+rules:
+  - id: no-future-annotations
+    pattern: from __future__ import annotations
+    message: "Remove future annotations imports; use direct annotations."
+    severity: ERROR
+    languages: [python]
+
+  - id: no-dunder-all
+    pattern: __all__
+    message: "Do not define __all__; import symbols from their owning modules directly."
+    severity: ERROR
+    languages: [python]
+
+  - id: no-type-checking
+    pattern-either:
+      - pattern: from typing import TYPE_CHECKING
+      - pattern: from typing_extensions import TYPE_CHECKING
+      - pattern: typing.TYPE_CHECKING
+      - pattern: typing_extensions.TYPE_CHECKING
+    message: "Do not hide type dependencies behind TYPE_CHECKING; fix the dependency boundary."
+    severity: ERROR
+    languages: [python]
+
+  - id: no-manual-slots
+    pattern: __slots__ = $SLOTS
+    message: "Do not declare __slots__ manually; use slots=True for data classes or omit slots."
+    severity: ERROR
+    languages: [python]
+
+  - id: no-global-statement
+    pattern-regex: "^\\s*global\\s+"
+    message: "Avoid global state mutation; pass state explicitly or store it on an object."
+    severity: ERROR
+    languages: [python]
+
+  - id: no-module-state-holder-object
+    message: "Do not hide module state in a mutable holder object; inject the owning dependency."
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: "$INSTANCE = $STATE(...)"
+      - metavariable-regex:
+          metavariable: $INSTANCE
+          regex: "^_.*(?:state|handlers|holder)$"
+      - metavariable-regex:
+          metavariable: $STATE
+          regex: "^_.*(?:State|Handlers|Holder)$"
+      - pattern-not-inside: |
+          def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          async def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          class $CLASS:
+              ...
+
+  - id: no-module-state-setter-wrapper
+    message: "Do not hide module-state mutation behind a setter wrapper; inject the owner directly."
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern-either:
+          - pattern: |
+              def $FUNC(...):
+                  $STATE.$FIELD = $VALUE
+          - pattern: |
+              async def $FUNC(...):
+                  $STATE.$FIELD = $VALUE
+          - pattern: |
+              def $FUNC(...):
+                  $STATE[$KEY] = $VALUE
+          - pattern: |
+              async def $FUNC(...):
+                  $STATE[$KEY] = $VALUE
+      - metavariable-regex:
+          metavariable: $STATE
+          regex: "^_[A-Za-z][A-Za-z0-9_]*$"
+
+  - id: no-nosemgrep
+    pattern-regex: "#\\s*nosemgrep\\b"
+    message: "Suppression comments are not allowed; fix the finding or update the rule."
+    severity: ERROR
+    languages: [generic]
+
+  - id: no-typing-cast
+    pattern-either:
+      - pattern: cast($TYPE, $VALUE)
+      - pattern: typing.cast($TYPE, $VALUE)
+      - pattern: typing_extensions.cast($TYPE, $VALUE)
+    message: "Avoid typing.cast; narrow the type explicitly instead."
+    severity: ERROR
+    languages: [python]
+
+  - id: lbyl-file-race
+    message: "Use try/except for file operations instead of check-then-act."
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern-inside: |
+          if $PATH.exists():
+            ...
+      - pattern-either:
+          - pattern: $PATH.read_text(...)
+          - pattern: $PATH.read_bytes(...)
+          - pattern: $PATH.write_text(...)
+          - pattern: $PATH.write_bytes(...)
+          - pattern: $PATH.open(...)
+          - pattern: $PATH.unlink(...)
+
+  - id: asyncio-wait-for
+    pattern: asyncio.wait_for(...)
+    message: "Use asyncio.timeout around the awaited operation."
+    severity: ERROR
+    languages: [python]
+
+  - id: asyncio-gather
+    pattern: asyncio.gather(...)
+    message: "Use asyncio.TaskGroup for structured concurrency."
+    severity: ERROR
+    languages: [python]
+
+  - id: no-private-import
+    message: "Do not import private names; expose a public API instead."
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: from $MODULE import $PRIVATE
+      - metavariable-regex:
+          metavariable: $PRIVATE
+          regex: "^_[^_][A-Za-z0-9_]*$"
+
+  - id: no-behavior-free-wrapper
+    languages: [python]
+    severity: ERROR
+    message: "Avoid behavior-free wrappers; call the implementation or access the owner directly."
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  def $FUNC():
+                      return $CALLEE()
+              - pattern: |
+                  async def $FUNC():
+                      return await $CALLEE()
+              - pattern: |
+                  def $FUNC($...ARGS):
+                      return $CALLEE($...ARGS)
+              - pattern: |
+                  async def $FUNC($...ARGS):
+                      return await $CALLEE($...ARGS)
+              - pattern: |
+                  def $FUNC(self):
+                      return self.$CALLEE()
+              - pattern: |
+                  async def $FUNC(self):
+                      return await self.$CALLEE()
+              - pattern: |
+                  def $FUNC(self, ...):
+                      return self.$CALLEE(...)
+              - pattern: |
+                  async def $FUNC(self, ...):
+                      return await self.$CALLEE(...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: "^_[A-Za-z][A-Za-z0-9_]*$"
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: |
+                      def $FUNC():
+                          return $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: $CALLEE()
+              - patterns:
+                  - pattern: |
+                      def $FUNC($ARG):
+                          return $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: $CALLEE($ARG)
+              - patterns:
+                  - pattern: |
+                      def $FUNC($ARG: $ARG_TYPE) -> $TYPE:
+                          return $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: $CALLEE($ARG)
+              - patterns:
+                  - pattern: |
+                      def $FUNC($ARG: $ARG_TYPE, *, $KW: $KW_TYPE = $DEFAULT) -> $TYPE:
+                          return $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: $CALLEE($ARG, $KW)
+              - patterns:
+                  - pattern: |
+                      async def $FUNC($ARG):
+                          return $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: await $CALLEE($ARG)
+              - patterns:
+                  - pattern: |
+                      async def $FUNC($ARG: $ARG_TYPE) -> $TYPE:
+                          return $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: await $CALLEE($ARG)
+              - patterns:
+                  - pattern: |
+                      def $FUNC($ARG):
+                          $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: $CALLEE($ARG)
+              - patterns:
+                  - pattern: |
+                      async def $FUNC($ARG):
+                          $EXPR
+                  - metavariable-pattern:
+                      metavariable: $EXPR
+                      pattern: await $CALLEE($ARG)
+          - pattern-not-inside: |
+              class $CLASS:
+                  ...
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: "^[^_][A-Za-z0-9_]*$"
+          - metavariable-regex:
+              metavariable: $EXPR
+              regex: >-
+                ^(?:await\s+)?_[A-Za-z][A-Za-z0-9_]*\((?:[A-Za-z][A-Za-z0-9_]*(?:,\s*[A-Za-z][A-Za-z0-9_]*)?)?\)$
+      - pattern-regex: '(?m)^([ \t]*)(?:async\s+)?def\s+_[A-Za-z][A-Za-z0-9_]*\([^)]*\)\s*(?:->\s*[^:]+)?\s*:\s*\n\1[ \t]+(?:await\s+)?_[A-Za-z][A-Za-z0-9_]*\([^\n]*\)\s*(?:#.*)?\n(?:[ \t]*\n)*(?=\1(?:@|async\s+def\b|def\b|class\b)|\Z)'
+      - pattern: |
+          @property
+          def $PROPERTY(self):
+              return self.$OWNER.$FIELD
+      - pattern: |
+          @property
+          def $PROPERTY(self) -> $TYPE:
+              return self.$OWNER.$FIELD
+      - pattern: |
+          @property
+          def $PROPERTY(self):
+              return $CALLEE(self)
+      - pattern: |
+          @property
+          def $PROPERTY(self) -> $TYPE:
+              return $CALLEE(self)
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  def $FUNC(self):
+                      return self.$CALLEE()
+              - pattern: |
+                  def $FUNC(self) -> $TYPE:
+                      return self.$CALLEE()
+              - pattern: |
+                  def $FUNC(self, $ARG):
+                      return self.$CALLEE($ARG)
+              - pattern: |
+                  def $FUNC(self, $ARG: $ARG_TYPE) -> $TYPE:
+                      return self.$CALLEE($ARG)
+              - pattern: |
+                  async def $FUNC(self):
+                      return await self.$CALLEE()
+              - pattern: |
+                  async def $FUNC(self) -> $TYPE:
+                      return await self.$CALLEE()
+              - pattern: |
+                  async def $FUNC(self, $ARG):
+                      return await self.$CALLEE($ARG)
+              - pattern: |
+                  async def $FUNC(self, $ARG: $ARG_TYPE) -> $TYPE:
+                      return await self.$CALLEE($ARG)
+              - pattern: |
+                  @classmethod
+                  def $FUNC(cls):
+                      return cls.$CALLEE()
+              - pattern: |
+                  @classmethod
+                  def $FUNC(cls) -> $TYPE:
+                      return cls.$CALLEE()
+              - pattern: |
+                  @classmethod
+                  def $FUNC(cls, $ARG):
+                      return cls.$CALLEE($ARG)
+              - pattern: |
+                  @classmethod
+                  def $FUNC(cls, $ARG: $ARG_TYPE) -> $TYPE:
+                      return cls.$CALLEE($ARG)
+              - patterns:
+                  - pattern-either:
+                      - pattern: |
+                          def $FUNC(self, $ARG: $ARG_TYPE, *, $KW: $KW_TYPE = $DEFAULT) -> $TYPE:
+                              $DOC
+                              return self.$CALLEE($ARG, $KW=$KW)
+                      - pattern: |
+                          @classmethod
+                          def $FUNC(cls, $ARG: $ARG_TYPE, *, $KW: $KW_TYPE = $DEFAULT) -> $TYPE:
+                              $DOC
+                              return cls.$CALLEE($ARG, $KW=$KW)
+                  - metavariable-regex:
+                      metavariable: $DOC
+                      regex: >-
+                        (?s)^[rubfRUBF]*(?:'''|""")
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: "^[^_][A-Za-z0-9_]*$"
+
+  - id: no-constant-property
+    languages: [python]
+    severity: ERROR
+    message: "Property returns a constant; use a class attribute instead."
+    patterns:
+      - pattern: |
+          @property
+          def $FUNC(self, ...):
+              return "..."
+      - pattern-not: |
+          @property
+          def $FUNC(self, ...):
+              return $A if $COND else $B
+
+  - id: contract-docstring
+    languages: [python]
+    severity: ERROR
+    message: "$FUNC requires a contract docstring."
+    paths:
+      exclude:
+        - "tests/**"
+        - "test_*.py"
+    # Semgrep does not match a bare `@$DEC` decorator, so decorator names are spelled out.
+    patterns:
+      - pattern-either:
+          - pattern-either:
+              - pattern: |
+                  @abstractmethod
+                  def $FUNC(...):
+                    ...
+              - pattern: |
+                  @$OWNER.abstractmethod
+                  def $FUNC(...):
+                    ...
+              - pattern: |
+                  @command
+                  def $FUNC(...):
+                    ...
+              - pattern: |
+                  @$OWNER.command
+                  def $FUNC(...):
+                    ...
+              - pattern: |
+                  @command(...)
+                  def $FUNC(...):
+                    ...
+              - pattern: |
+                  @$OWNER.command(...)
+                  def $FUNC(...):
+                    ...
+          # Private context-manager helpers are implementation details; dunders are not private.
+          - patterns:
+              - pattern-either:
+                  - pattern: |
+                      @contextmanager
+                      def $FUNC(...):
+                        ...
+                  - pattern: |
+                      @$OWNER.contextmanager
+                      def $FUNC(...):
+                        ...
+                  - pattern: |
+                      @asynccontextmanager
+                      def $FUNC(...):
+                        ...
+                  - pattern: |
+                      @$OWNER.asynccontextmanager
+                      def $FUNC(...):
+                        ...
+              - metavariable-regex:
+                  metavariable: $FUNC
+                  regex: ^([^_]|__.*__$)
+      # Whitespace-only docstrings are rejected separately by Ruff D419.
+      - pattern-not: |
+          def $FUNC(...):
+            "..."
+            ...
+      # Only module- and class-level definitions are contract boundaries.
+      - pattern-not-inside: |
+          def $OUTER(...):
+            ...
+            def $INNER(...):
+              ...

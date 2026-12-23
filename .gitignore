@@ -1,0 +1,19 @@
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# The Makefile's Semgrep fixture-test stamp
+.semgrep-test.stamp
+
+# Agents and editors
+.cortexkit/
+.codebase-memory/
+.idea/
