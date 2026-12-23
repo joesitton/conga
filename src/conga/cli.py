@@ -1,4 +1,4 @@
-"""Command line entry point: check, preview, or fix declaration order for Python and Go files."""
+"""Command line entry point: check, preview, or fix declaration order for Python, Go, JavaScript and TypeScript files."""
 
 import argparse
 from collections.abc import Iterator, Sequence
@@ -74,7 +74,7 @@ def _check(target: _Target, *, rewriting: bool) -> _Result:
     """
     path, rules, extract = target.path, target.rules, target.language.extract
     source = path.read_bytes()
-    if target.language.is_generated(source):
+    if target.language.is_skipped(path, source):
         return _Result(path, source, [])
     findings = layout_findings(path, extract(source), rules)
     if not findings and not rewriting:

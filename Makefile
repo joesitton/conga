@@ -11,7 +11,7 @@ SEMGREP := uv tool run --python $(SEMGREP_PYTHON) --from semgrep==$(SEMGREP_VERS
 SEMGREP_RULES := .semgrep/python.yml .semgrep/security.yml
 SEMGREP_TEST_STAMP := .semgrep-test.stamp
 # The hooks pass changed files in PATHS.
-SOURCE_PATHS = $(or $(strip $(PATHS)),src tests)
+SOURCE_PATHS = $(or $(strip $(PATHS)),src tests scripts)
 
 .PHONY: help
 help: ## Show available targets

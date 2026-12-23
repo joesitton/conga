@@ -1,6 +1,6 @@
 # conga
 
-Checks and fixes declaration order in Python and Go files.
+Checks and fixes declaration order in Python, Go, JavaScript and TypeScript files.
 
 ```sh
 conga PATH...            # report findings
@@ -20,6 +20,19 @@ conga --format json ...  # machine-readable findings
 | `stepdown` | Private helpers (and private methods within a class or receiver type) follow call order: each sits right after the first caller that reaches it, depth-first, so the file reads top-down. Callers are visited in the order the other rules leave them, and a Python definition's decorators count as part of it; helpers nothing calls keep their order at the end. Needs `visibility`. |
 
 All rules are on by default. Import-time dependencies win over `stepdown`.
+
+### JavaScript and TypeScript
+
+- Exported declarations are public, including through `export { a }` and
+  `export default a`. In a class, `private`, `protected` and `#` methods are
+  private; fields, constructors and static blocks stay in place.
+- `kind` moves types, interfaces, enums and classes above functions. A `const`
+  that holds a function counts as a function.
+- Load-time code stays where it is. An exported value moves only to get above a
+  private function.
+- A file that exports nothing (an entry file, a script, a test) only gets
+  `stepdown`, among its functions, and `kind`.
+- Overloads, and a getter with its setter, move as one.
 
 ## Safe reordering
 
@@ -48,6 +61,24 @@ annotations (lazy since Python 3.14) don't count otherwise.
   `exec()` or `eval()` at import time, directly or through a same-module
   function it calls, is reported but not fixed.
 
+JavaScript and TypeScript follow the same rules while a module loads, with these
+differences:
+
+- `function` declarations are hoisted, so code that uses one may sit above it.
+  What its body needs at load time still counts. A `const`, `let`, class or enum
+  never moves below code that needs it while the module loads.
+- A function handed to a call may run at once, or during any later load-time
+  call, so what it reads counts for both.
+- Using a value counts what it was built from, such as an object that holds a
+  function, or a base class.
+- A file with a syntax error is reported but not fixed. Neither is one where a
+  moved statement without a semicolon would join the next one.
+- Comments at the top that apply to the whole file, such as `// @ts-nocheck`,
+  stay there.
+
+Calls are matched by name, so two things with the same name can put a helper
+below the wrong caller.
+
 Go declarations carry no ordering constraints: package variables initialize by
 dependency, and `init` functions and same-kind declarations keep their relative
 order.
@@ -70,6 +101,9 @@ rules = ["kind", "visibility", "setup", "stepdown"]
 [go]
 rules = ["kind", "visibility", "setup", "constructor", "stepdown"]
 
+[javascript] # TypeScript too
+rules = ["kind", "visibility", "stepdown"]
+
 # The last matching override replaces the language rules for its paths.
 [[override]]
 paths = ["tests/**", "**/*_test.go"]
@@ -78,7 +112,9 @@ rules = ["kind", "setup"]
 
 Unknown keys, unknown or repeated rules, and invalid TOML stop conga with exit
 code 2. Generated Go files and `.git`, `.venv`, `__pycache__`, `node_modules`,
-`pb` and `vendor` directories are always skipped.
+`pb` and `vendor` directories are always skipped. So are JavaScript files that
+sit beside a TypeScript file of the same name (bundles), or that use CommonJS
+exports and have no top-level `import` or `export`.
 
 ## Development
 
@@ -92,3 +128,11 @@ make lint typecheck test  # everything the pre-push hook runs
 
 `make lint` runs Ruff, complexipy (cognitive complexity 15), the Semgrep rules in `.semgrep/` and conga on its
 own source. Each `.semgrep/X.yml` is tested against the fixtures in `X.py`.
+
+`scripts/try_project.py` checks a fix on a real project. It copies the project to
+a scratch directory, runs its checks, applies `conga --fix` and runs them again.
+It refuses paths and symlinks that lead out of the copy:
+
+```sh
+uv run scripts/try_project.py ~/Dev/my-project --run "npm test" --run "npx tsc --noEmit"
+```

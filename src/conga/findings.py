@@ -101,7 +101,7 @@ def _declaration_findings(path: Path, layout: FileLayout, rules: frozenset[Rule]
             Finding(
                 path,
                 stray[0].line,
-                f"{_count(stray, 'private helper')} ({_names(stray)}) {_be(stray)} out of call order; "
+                f"{_count(stray, 'function' if layout.entry else 'private helper')} ({_names(stray)}) {_be(stray)} out of call order; "
                 f"move {_pronoun(stray)} below its first caller",
             )
         )

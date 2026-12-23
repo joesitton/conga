@@ -344,8 +344,11 @@ def _visibility_rank(unit: Unit, rules: frozenset[Rule]) -> int:
 
 def _declaration_rank(unit: Unit, rules: frozenset[Rule], *, below_private: bool) -> int | None:
     match unit.kind:
-        case "import":
+        case "import" | "fixed":
             return None
+        case "const":
+            # An exported JS value: it only moves to get above a private function.
+            return PUBLIC_RANK if below_private and "visibility" in rules else None
         case "setup":
             return BOTTOM_RANK if "setup" in rules and (unit.anchors_bottom or below_private) else None
         case "class":

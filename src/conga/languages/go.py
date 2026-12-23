@@ -1,16 +1,17 @@
 """Extract the declaration model from Go sources; Go declarations carry no ordering constraints."""
 
 from collections.abc import Iterator
+from pathlib import Path
 
 from tree_sitter import Node
 import tree_sitter_go
 
-from conga.languages.syntax import field_text, line_number, node_text, references, span_start, top_level_nodes
+from conga.languages.syntax import field_text, line_number, node_text, references, root_node, span_start
 from conga.model import FileLayout, MemberGroup, Unit
 
 
 def extract_go(source: bytes) -> FileLayout:
-    nodes = top_level_nodes(tree_sitter_go.language(), source)
+    nodes = root_node(tree_sitter_go.language(), source).children
     layout = FileLayout()
     methods: dict[str, list[Unit]] = {}
     types = {name for node in nodes if node.type == "type_declaration" for name in _type_names(node)}
@@ -28,7 +29,7 @@ def extract_go(source: bytes) -> FileLayout:
     return layout
 
 
-def is_generated_go(source: bytes) -> bool:
+def is_generated_go(_path: Path, source: bytes) -> bool:
     head = source[:2048]
     return b"Code generated" in head or b"DO NOT EDIT" in head
 

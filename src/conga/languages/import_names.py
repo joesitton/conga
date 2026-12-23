@@ -26,6 +26,8 @@ class Names:
     deferred: frozenset[str] = frozenset()
     # Module names a function body (or a class's method bodies) binds when it is called (Python's `global`).
     deferred_writes: frozenset[str] = frozenset()
+    # Names bound before any statement runs (JS function declarations), so readers may sit above them.
+    hoisted: frozenset[str] = frozenset()
     star_import: bool = False
     # Calls that reach the namespace by string (Python's `globals()`): those the statement makes at import time,
     # and those a function body makes when it is called.
@@ -52,13 +54,16 @@ def with_import_names(statements: Sequence[Statement]) -> list[Statement]:
     """Attach import-time names, following references to same-namespace functions and classes into their bodies."""
     bodies: dict[str, Names] = {}
     for statement in statements:
-        for name in statement.names.writes:
+        for name in statement.names.writes | statement.names.hoisted:
             known = bodies.get(name)
             bodies[name] = statement.names if known is None else known.with_deferred(statement.names)
+    written = {name for statement in statements for name in statement.names.writes}
     result: list[Statement] = []
     for statement in statements:
         names = _expand(statement.names, bodies)
-        unit = replace(statement.unit, reads=names.reads, writes=names.writes, effects=names.effects)
+        # A hoisted name that another statement also binds or changes keeps its order with that statement.
+        writes = names.writes | (names.hoisted & written)
+        unit = replace(statement.unit, reads=names.reads, writes=writes, effects=names.effects)
         result.append(Statement(unit, names))
     return result
 

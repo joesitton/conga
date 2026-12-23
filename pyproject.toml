@@ -1,12 +1,14 @@
 [project]
 name = "conga-cli"
 version = "0.1.0"
-description = "Enforce public-before-private declaration order across Python and Go sources"
+description = "Enforce public-before-private declaration order across Python, Go, JavaScript and TypeScript sources"
 requires-python = ">=3.14"
 dependencies = [
     "tree-sitter>=0.25",
     "tree-sitter-go>=0.25",
+    "tree-sitter-javascript>=0.25",
     "tree-sitter-python>=0.25",
+    "tree-sitter-typescript>=0.23",
 ]
 
 [dependency-groups]
@@ -32,13 +34,13 @@ python-version = "3.14"
 python = ".venv"
 
 [tool.ty.src]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 
 [tool.ty.terminal]
 error-on-warning = true
 
 [tool.complexipy]
-paths = ["src", "tests"]
+paths = ["src", "tests", "scripts"]
 max-complexity-allowed = 15
 failed = true
 

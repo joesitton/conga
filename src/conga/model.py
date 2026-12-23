@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-# "fixed" marks a class-body statement that stays where it is (attributes, dunder methods).
+# "fixed" marks a statement that stays where it is (class attributes, dunder methods, JS load-time code).
 type Kind = Literal["import", "class", "const", "var", "function", "setup", "method", "fixed"]
 # kind: types before functions (Go also type -> const -> var -> func, fix-only);
 # visibility: public before private; setup: Python setup code and Go `init` last;
@@ -62,3 +62,8 @@ class FileLayout:
     dynamic: str = ""
     # Blank lines the formatter requires around a moved top-level declaration.
     blank_lines: int = 1
+    # Nothing is public by design (a JS file without exports): functions are only put in call order.
+    entry: bool = False
+    # Statements and class members in the file, for languages where a move can join two of them (JS without
+    # semicolons); a fix must not change it.
+    statement_count: int = 0

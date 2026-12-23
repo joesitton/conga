@@ -22,13 +22,18 @@ class _Edit:
 
 
 def fixed_source(source: bytes, extract: Extractor, rules: frozenset[Rule] = RULES) -> bytes:
-    current = _apply(source, _member_edits(source, extract(source), rules))
+    original = extract(source)
+    current = _apply(source, _member_edits(source, original, rules))
+    layout = extract(current)
+    _refuse_joined_statements(original, layout)
     if "kind" in rules:
-        current = _apply(current, _kind_edits(current, extract(current)))
-    current = _apply(current, _declaration_edits(current, extract(current), rules))
+        current = _apply(current, _kind_edits(current, layout))
+        layout = extract(current)
+    current = _apply(current, _declaration_edits(current, layout, rules))
     if "constructor" in rules:
         current = _apply(current, _constructor_edits(current, extract(current)))
     result = extract(current)
+    _refuse_joined_statements(original, result)
     if "constructor" in rules and constructor_order(_callables(result)) != list(range(len(_callables(result)))):
         raise Unfixable("a constructor still follows a method of its type")
     if layout_findings(Path(), result, rules):
@@ -97,6 +102,12 @@ def _gap_edit(source: bytes, units: Sequence[Unit], order: Sequence[int], slot: 
         indent = gap[gap.rfind(b"\n") + 1 :]
         text = b"\n" * max(gap.count(b"\n"), blank_lines + 1) + indent
     return _Edit(start, end, text) if text != gap else None
+
+
+def _refuse_joined_statements(before: FileLayout, after: FileLayout) -> None:
+    """Refuse a move that made two statements parse as one, or stopped the file from parsing."""
+    if after.statement_count != before.statement_count or (after.dynamic and not before.dynamic):
+        raise Unfixable("a moved statement would join the next one; end it with a semicolon, then fix again")
 
 
 def _kind_edits(source: bytes, layout: FileLayout) -> list[_Edit]:

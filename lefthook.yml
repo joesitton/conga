@@ -7,7 +7,7 @@ lefthook: uv tool run --from lefthook==2.3.2 lefthook
 pre-commit:
   jobs:
     - name: staged Python files
-      glob: ["src/**/*.py", "tests/**/*.py"]
+      glob: ["src/**/*.py", "tests/**/*.py", "scripts/*.py"]
       # One escaped PATHS value, because lefthook strips quotes around its file placeholders.
       run: >-
         bash -c 'make format-check lint-ruff lint-layout PATHS="$(printf "%q " "$@")"'

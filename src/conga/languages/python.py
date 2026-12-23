@@ -5,14 +5,14 @@ import tree_sitter_python
 
 from conga.languages.import_names import Statement, with_import_names
 from conga.languages.python_names import IMPORTS, dynamic_reason, statement_names
-from conga.languages.syntax import field_text, line_number, references, span_start, top_level_nodes
+from conga.languages.syntax import field_text, line_number, references, root_node, span_start
 from conga.model import FileLayout, MemberGroup, Unit
 
 _DEFINITIONS = {"function_definition", "class_definition"}
 
 
 def extract_python(source: bytes) -> FileLayout:
-    nodes = top_level_nodes(tree_sitter_python.language(), source)
+    nodes = root_node(tree_sitter_python.language(), source).children
     layout = FileLayout(blank_lines=2)
     statements: list[Statement] = []
     seen_code = False

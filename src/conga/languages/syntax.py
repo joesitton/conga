@@ -5,8 +5,8 @@ from collections.abc import Sequence
 from tree_sitter import Language, Node, Parser
 
 
-def top_level_nodes(language: object, source: bytes) -> list[Node]:
-    return list(Parser(Language(language)).parse(source).root_node.children)
+def root_node(language: object, source: bytes) -> Node:
+    return Parser(Language(language)).parse(source).root_node
 
 
 def node_text(node: Node) -> str:
@@ -22,11 +22,11 @@ def line_number(node: Node) -> int:
     return node.start_point.row + 1
 
 
-def span_start(source: bytes, siblings: Sequence[Node], index: int) -> int:
-    """Start of a declaration, extended upward over the comment blocks above it (at most one blank line apart)."""
+def span_start(source: bytes, siblings: Sequence[Node], index: int, *, blank_lines: int = 1) -> int:
+    """Start of a declaration, extended upward over the comment blocks above it (at most blank_lines apart)."""
     first = siblings[index]
     for previous in reversed(siblings[:index]):
-        adjacent = first.start_point.row - previous.end_point.row <= 2
+        adjacent = first.start_point.row - previous.end_point.row <= blank_lines + 1
         if previous.type != "comment" or not adjacent or not _starts_line(source, previous):
             break
         first = previous
