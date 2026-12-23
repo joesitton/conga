@@ -2,9 +2,11 @@
 
 from pathlib import Path
 
-from module_layout.fix import fixed_source
-from module_layout.languages import extract_go, extract_python
-from module_layout.model import Rule, layout_findings
+from conga.findings import layout_findings
+from conga.fix import fixed_source
+from conga.languages.go import extract_go
+from conga.languages.python import extract_python
+from conga.model import Rule
 
 WITHOUT_STEPDOWN: frozenset[Rule] = frozenset({"kind", "visibility", "setup", "constructor"})
 

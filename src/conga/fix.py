@@ -5,19 +5,9 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from module_layout.languages import Extractor
-from module_layout.model import (
-    RULES,
-    FileLayout,
-    PlanError,
-    Rule,
-    Unit,
-    constructor_order,
-    declaration_plan,
-    kind_ranks,
-    layout_findings,
-    member_plan,
-)
+from conga.findings import layout_findings
+from conga.model import RULES, Extractor, FileLayout, Rule, Unit
+from conga.plan import Plan, PlanError, constructor_order, declaration_plan, kind_ranks, member_plan
 
 
 class Unfixable(Exception):
@@ -69,11 +59,11 @@ def _planned_edits(
     source: bytes,
     layout: FileLayout,
     units: Sequence[Unit],
-    plan: Callable[[], tuple[list[int | None], list[int]]],
+    plan: Callable[[], Plan],
     blank_lines: int,
 ) -> list[_Edit]:
     try:
-        _, order = plan()
+        order = plan().order
     except PlanError as error:
         raise Unfixable(f"no order satisfies the rules and import-time dependencies ({error})") from error
     edits = _edits(source, units, order, blank_lines)

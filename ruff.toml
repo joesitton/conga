@@ -77,4 +77,4 @@ max-statements = 50
 [lint.isort]
 combine-as-imports = true
 force-sort-within-sections = true
-known-first-party = ["module_layout"]
+known-first-party = ["conga"]

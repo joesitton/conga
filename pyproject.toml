@@ -1,5 +1,5 @@
 [project]
-name = "module-layout"
+name = "conga-cli"
 version = "0.1.0"
 description = "Enforce public-before-private declaration order across Python and Go sources"
 requires-python = ">=3.14"
@@ -11,13 +11,14 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "complexipy>=9.0.0",
     "pytest",
     "ruff",
     "ty",
 ]
 
 [project.scripts]
-module-layout = "module_layout.cli:main"
+conga = "conga.cli:main"
 
 [build-system]
 requires = ["setuptools>=83.0.0", "wheel"]
@@ -35,6 +36,11 @@ include = ["src", "tests"]
 
 [tool.ty.terminal]
 error-on-warning = true
+
+[tool.complexipy]
+paths = ["src", "tests"]
+max-complexity-allowed = 15
+failed = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

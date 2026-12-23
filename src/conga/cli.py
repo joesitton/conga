@@ -8,10 +8,20 @@ import json
 from pathlib import Path
 import sys
 
-from module_layout.config import ConfigError, ConfigResolver
-from module_layout.fix import Unfixable, fixed_source
-from module_layout.languages import EXTRACTORS, LANGUAGE_NAMES, SKIPPED_PARTS, is_generated
-from module_layout.model import Finding, Rule, layout_findings
+from conga.config import ConfigError, ConfigResolver
+from conga.findings import Finding, layout_findings
+from conga.fix import Unfixable, fixed_source
+from conga.languages.registry import BY_SUFFIX, Language
+from conga.model import Rule
+
+SKIPPED_PARTS = {".git", ".venv", "__pycache__", "node_modules", "pb", "vendor"}
+
+
+@dataclass(frozen=True, slots=True)
+class _Target:
+    path: Path
+    language: Language
+    rules: frozenset[Rule]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,19 +38,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     rewriting = args.fix or args.diff
     resolver = ConfigResolver()
     try:
-        checked = [_check(path, rules, rewriting=rewriting) for path, rules in _selected_files(args.paths, resolver)]
+        checked = [_check(target, rewriting=rewriting) for target in _targets(args.paths, resolver)]
     except ConfigError as error:
-        print(f"module-layout: {error}", file=sys.stderr)
+        print(f"conga: {error}", file=sys.stderr)
         sys.exit(2)
     results = [result for result in checked if _needs_attention(result)]
 
     if args.diff:
         _print_diffs(results)
     if args.fix:
-        for result in results:
-            if result.fixed is not None:
-                result.path.write_bytes(result.fixed)
-                print(f"fixed {result.path}", file=sys.stderr)
+        _write_fixes(results)
 
     remaining = [result for result in results if result.reason or (result.findings and not rewriting)]
     changed = any(result.fixed is not None for result in results)
@@ -50,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="module-layout", description=__doc__)
+    parser = argparse.ArgumentParser(prog="conga", description=__doc__)
     parser.add_argument("paths", nargs="+", type=Path, help="files or directories to check")
     parser.add_argument("--format", choices=["text", "json"], default="text")
     mode = parser.add_mutually_exclusive_group()
@@ -59,16 +66,16 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _check(path: Path, rules: frozenset[Rule], *, rewriting: bool) -> _Result:
+def _check(target: _Target, *, rewriting: bool) -> _Result:
     """
     Report findings; compute a fix when there are findings or when rewriting.
 
     Fix-only rules (Go declaration-kind order, reported by decorder) can require a reorder without any finding here.
     """
+    path, rules, extract = target.path, target.rules, target.language.extract
     source = path.read_bytes()
-    if is_generated(source, path):
+    if target.language.is_generated(source):
         return _Result(path, source, [])
-    extract = EXTRACTORS[path.suffix]
     findings = layout_findings(path, extract(source), rules)
     if not findings and not rewriting:
         return _Result(path, source, [])
@@ -79,19 +86,20 @@ def _check(path: Path, rules: frozenset[Rule], *, rewriting: bool) -> _Result:
     return _Result(path, source, findings, fixed=fixed if fixed != source else None)
 
 
-def _selected_files(paths: Sequence[Path], resolver: ConfigResolver) -> Iterator[tuple[Path, frozenset[Rule]]]:
+def _targets(paths: Sequence[Path], resolver: ConfigResolver) -> Iterator[_Target]:
     """Source files under paths with the rules their nearest configuration assigns; excluded files are dropped."""
     for path in _source_files(paths):
-        rules = resolver.config_for(path).rules_for(path, LANGUAGE_NAMES[path.suffix])
+        language = BY_SUFFIX[path.suffix]
+        rules = resolver.config_for(path).rules_for(path, language.name)
         if rules is not None:
-            yield path, rules
+            yield _Target(path, language, rules)
 
 
 def _source_files(paths: Sequence[Path]) -> Iterator[Path]:
     for root in paths:
         candidates = [root] if root.is_file() else sorted(root.rglob("*"))
         for path in candidates:
-            if path.suffix in EXTRACTORS and path.is_file() and not SKIPPED_PARTS & set(path.parts):
+            if path.suffix in BY_SUFFIX and path.is_file() and not SKIPPED_PARTS & set(path.parts):
                 yield path
 
 
@@ -109,12 +117,19 @@ def _print_diffs(results: Sequence[_Result]) -> None:
             sys.stdout.writelines(difflib.unified_diff(before, after, f"a/{result.path}", f"b/{result.path}"))
 
 
+def _write_fixes(results: Sequence[_Result]) -> None:
+    for result in results:
+        if result.fixed is not None:
+            result.path.write_bytes(result.fixed)
+            print(f"fixed {result.path}", file=sys.stderr)
+
+
 def _report(results: Sequence[_Result], output_format: str) -> None:
     if output_format == "json":
         print(json.dumps([_as_json(result, finding) for result in results for finding in result.findings], indent=2))
         return
     if not results:
-        print("Module layout check passed.", file=sys.stderr)
+        print("Declaration order check passed.", file=sys.stderr)
         return
     for result in results:
         for finding in result.findings:

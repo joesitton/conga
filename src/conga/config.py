@@ -1,21 +1,22 @@
-"""Find and validate module-layout configuration, and resolve the rules that apply to each source file."""
+"""Find and validate conga configuration, and resolve the rules that apply to each source file."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 import tomllib
 
-from module_layout.model import RULES, Rule
+from conga.languages.registry import LANGUAGES
+from conga.model import RULES, Rule
 
-CONFIG_FILE = "module-layout.toml"
+CONFIG_FILE = "conga.toml"
 PYPROJECT_FILE = "pyproject.toml"
-LANGUAGES = frozenset({"python", "go"})
 
-_TOP_KEYS = LANGUAGES | {"exclude", "override"}
+_LANGUAGE_NAMES = frozenset(language.name for language in LANGUAGES)
+_TOP_KEYS = _LANGUAGE_NAMES | {"exclude", "override"}
 
 
 class ConfigError(Exception):
-    """Raised for a configuration file module-layout cannot use; the message names the file."""
+    """Raised for a configuration file conga cannot use; the message names the file."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,7 @@ class ConfigResolver:
         return self._by_directory[directory]
 
     def _discover(self, directory: Path) -> Config:
-        """Walk up to the git root; module-layout.toml wins over pyproject.toml in the same directory."""
+        """Walk up to the git root; conga.toml wins over pyproject.toml in the same directory."""
         for candidate in (directory, *directory.parents):
             config = _load(candidate)
             if config is not None:
@@ -80,15 +81,23 @@ def _relative(path: Path, root: Path) -> PurePosixPath | None:
 
 def _load(directory: Path) -> Config | None:
     config_file = directory / CONFIG_FILE
-    if config_file.is_file():
-        return _parse(config_file, _read(config_file))
+    data = _read(config_file)
+    if data is not None:
+        return _parse(config_file, data)
     pyproject = directory / PYPROJECT_FILE
-    if pyproject.is_file():
-        tool = _read(pyproject).get("tool", {})
-        section = tool.get("module-layout") if isinstance(tool, dict) else None
-        if section is not None:
-            return _parse(pyproject, section)
-    return None
+    tool = (_read(pyproject) or {}).get("tool", {})
+    section = tool.get("conga") if isinstance(tool, dict) else None
+    return _parse(pyproject, section) if section is not None else None
+
+
+def _read(path: Path) -> dict[str, object] | None:
+    """The parsed file, or None when there is no such file."""
+    try:
+        return tomllib.loads(path.read_text())
+    except FileNotFoundError, IsADirectoryError:
+        return None
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path}: invalid TOML: {error}") from error
 
 
 def _parse(path: Path, data: object) -> Config:
@@ -98,7 +107,7 @@ def _parse(path: Path, data: object) -> Config:
             raise ConfigError(f"{path}: unknown key '{key}'")
     rules = {
         language: _rules(path, _table(path, table[language], language).get("rules", sorted(RULES)), language)
-        for language in LANGUAGES
+        for language in _LANGUAGE_NAMES
         if language in table
     }
     for language in rules:
@@ -150,10 +159,3 @@ def _override(path: Path, data: object) -> _Override:
     if "rules" not in table:
         raise ConfigError(f"{path}: override needs a 'rules' list")
     return _Override(tuple(paths), _rules(path, table["rules"], "override"))
-
-
-def _read(path: Path) -> dict[str, object]:
-    try:
-        return tomllib.loads(path.read_text())
-    except tomllib.TOMLDecodeError as error:
-        raise ConfigError(f"{path}: invalid TOML: {error}") from error

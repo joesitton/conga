@@ -25,8 +25,8 @@ bootstrap: ## Install the locked development environment
 setup: ## Install the git hooks
 	@lefthook="$$(sed -n 's/^lefthook: //p' lefthook.yml)"; $$lefthook validate && $$lefthook install
 
-.PHONY: lint lint-ruff format-check lint-semgrep-test lint-semgrep-scan lint-layout
-lint: lint-ruff format-check lint-semgrep-test lint-semgrep-scan lint-layout ## Run every lint check
+.PHONY: lint lint-ruff format-check lint-complexity lint-semgrep-test lint-semgrep-scan lint-layout
+lint: lint-ruff format-check lint-complexity lint-semgrep-test lint-semgrep-scan lint-layout ## Run every lint check
 
 # --force-exclude: the hooks pass files by name, and excluded files stay skipped.
 lint-ruff: ## Run Ruff; optionally set PATHS='<files or directories>'
@@ -34,6 +34,9 @@ lint-ruff: ## Run Ruff; optionally set PATHS='<files or directories>'
 
 format-check: ## Verify formatting; optionally set PATHS
 	@$(UV_RUN) ruff format --force-exclude --check $(SOURCE_PATHS)
+
+lint-complexity: ## Check cognitive complexity (limit in pyproject.toml)
+	@$(UV_RUN) complexipy --snapshot-ignore --no-ignore
 
 lint-semgrep-test: $(SEMGREP_TEST_STAMP) ## Test the Semgrep rules against their fixtures
 
@@ -48,7 +51,7 @@ lint-semgrep-scan: ## Run the Semgrep rules; optionally set PATHS
 		--project-root . --no-git-ignore --exclude __pycache__ $(SOURCE_PATHS)
 
 lint-layout: ## Check declaration order; optionally set PATHS
-	@$(UV_RUN) module-layout $(SOURCE_PATHS)
+	@$(UV_RUN) conga $(SOURCE_PATHS)
 
 .PHONY: format format-layout
 format: ## Apply Ruff fixes and formatting; optionally set PATHS
@@ -56,7 +59,7 @@ format: ## Apply Ruff fixes and formatting; optionally set PATHS
 	@$(UV_RUN) ruff format --force-exclude $(SOURCE_PATHS)
 
 format-layout: ## Reorder declarations in place; optionally set PATHS
-	@$(UV_RUN) module-layout --fix $(SOURCE_PATHS)
+	@$(UV_RUN) conga --fix $(SOURCE_PATHS)
 
 .PHONY: typecheck test
 typecheck: ## Run ty; optionally set PATHS

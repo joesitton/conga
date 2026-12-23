@@ -1,4 +1,4 @@
-"""Behavior tests for the shared module-layout checker and fixer."""
+"""Behavior tests for the declaration-order checker and fixer."""
 
 from pathlib import Path
 import shutil
@@ -6,10 +6,11 @@ import subprocess
 
 import pytest
 
-from module_layout.cli import main
-from module_layout.fix import Unfixable, fixed_source
-from module_layout.languages import extract_go, extract_python
-from module_layout.model import layout_findings
+from conga.cli import main
+from conga.findings import layout_findings
+from conga.fix import Unfixable, fixed_source
+from conga.languages.go import extract_go
+from conga.languages.python import extract_python
 
 PATH = Path("sample")
 

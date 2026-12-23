@@ -7,10 +7,12 @@ same namespace pulls in what that function body (or the class's method bodies) r
 is usually a call.
 """
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Iterable
 
 from tree_sitter import Node
+
+from conga.languages.import_names import CALL_EFFECT, Names
+from conga.languages.syntax import node_text
 
 # Decorators that only wrap or mark the definition; applying them registers nothing in source order.
 PURE_DECORATORS = frozenset(
@@ -35,15 +37,10 @@ PURE_DECORATORS = frozenset(
 _ACCESSOR_DECORATORS = frozenset({"setter", "getter", "deleter"})
 # Calls that read or write the module namespace by string, which name tracking cannot follow.
 DYNAMIC_CALLS = frozenset({"globals", "vars", "exec", "eval"})
-CALL_EFFECT = "<call>"
-# Pseudo-name for state a call may change without naming it (os.environ through load_dotenv(), a registry
-# through a decorator): every import-time call writes it and every unit that reads names at import time reads
-# it, so the two keep their order.
-SHARED_STATE = "<state>"
 
-_IMPORTS = frozenset({"import_statement", "import_from_statement", "future_import_statement"})
+IMPORTS = frozenset({"import_statement", "import_from_statement", "future_import_statement"})
 # Nodes that are statements even where an expression is expected (a class body, a nested definition).
-_NESTED_STATEMENTS = frozenset({"function_definition", "class_definition", "decorated_definition"} | _IMPORTS)
+_NESTED_STATEMENTS = frozenset({"function_definition", "class_definition", "decorated_definition"} | IMPORTS)
 # Nodes whose names come only from one field; their other children add nothing.
 _SINGLE_CHILD_FIELDS = {"attribute": "object", "keyword_argument": "value"}
 _TARGET_CONTAINERS = frozenset(
@@ -61,21 +58,6 @@ _TARGET_CONTAINERS = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class Names:
-    reads: frozenset[str]
-    writes: frozenset[str]
-    effects: frozenset[str]
-    # Names a function body (or a class's method bodies) reads when it is eventually called.
-    deferred: frozenset[str] = frozenset()
-    # Module names a function body (or a class's method bodies) binds through `global` when it is called.
-    deferred_writes: frozenset[str] = frozenset()
-    star_import: bool = False
-    # DYNAMIC_CALLS the statement makes at import time, and those a function body makes when it is called.
-    dynamic: frozenset[str] = frozenset()
-    deferred_dynamic: frozenset[str] = frozenset()
-
-
 class _Walker:
     def __init__(self) -> None:
         self.reads: set[str] = set()
@@ -91,33 +73,37 @@ class _Walker:
         self.star_import = False
 
     def statement(self, node: Node) -> None:
-        if node.type == "decorated_definition":
-            impure = False
-            for child in node.children:
-                if child.type == "decorator":
-                    impure = self._decorator(child) or impure
-            definition = node.child_by_field_name("definition")
-            if definition is None:
-                return
-            inner = _Walker()
-            inner.statement(definition)
-            self._merge(inner, keep_writes=True)
-            if impure:
-                # Applying the decorator is a call that may call the definition (or instantiate the class).
-                self.calls = True
-                self.reads |= inner.deferred
-                self.writes |= inner.deferred_writes
-                self.dynamic |= inner.deferred_dynamic
-        elif node.type == "function_definition":
-            self._function(node)
-        elif node.type == "class_definition":
-            self._class(node)
-        elif node.type in _IMPORTS:
-            self._import(node)
-        elif node.type == "type_alias_statement":
-            self.writes |= _targets(node.child_by_field_name("left"))
-        else:
-            self._expression(node)
+        match node.type:
+            case "decorated_definition":
+                self._decorated(node)
+            case "function_definition":
+                self._function(node)
+            case "class_definition":
+                self._class(node)
+            case "type_alias_statement":
+                self.writes |= _targets(node.child_by_field_name("left"))
+            case kind if kind in IMPORTS:
+                self._import(node)
+            case _:
+                self._expression(node)
+
+    def _decorated(self, node: Node) -> None:
+        impure = False
+        for child in node.children:
+            if child.type == "decorator":
+                impure = self._decorator(child) or impure
+        definition = node.child_by_field_name("definition")
+        if definition is None:
+            return
+        inner = _Walker()
+        inner.statement(definition)
+        self._merge(inner, keep_writes=True)
+        if impure:
+            # Applying the decorator is a call that may call the definition (or instantiate the class).
+            self.calls = True
+            self.reads |= inner.deferred
+            self.writes |= inner.deferred_writes
+            self.dynamic |= inner.deferred_dynamic
 
     def _decorator(self, decorator: Node) -> bool:
         """Walk one decorator; whether applying it may do more than wrap or mark the definition."""
@@ -140,29 +126,24 @@ class _Walker:
         return True
 
     def _expression(self, node: Node) -> None:
-        kind = node.type
-        if kind == "comment":
-            return
-        if kind in _NESTED_STATEMENTS:
-            self.statement(node)
-        elif kind == "lambda":
-            self.deferred |= _identifiers(node)
-            self.deferred_dynamic |= _dynamic_calls(node)
-        elif kind == "identifier":
-            self.reads.add(_text(node))
-        elif kind in _SINGLE_CHILD_FIELDS:
-            self._expression_field(node, _SINGLE_CHILD_FIELDS[kind])
-        elif kind in {"assignment", "augmented_assignment"}:
-            self._assignment(node)
-        else:
-            self._record_bindings(node)
-            for child in node.named_children:
-                self._expression(child)
-
-    def _expression_field(self, node: Node, field: str) -> None:
-        child = node.child_by_field_name(field)
-        if child is not None:
-            self._expression(child)
+        match node.type:
+            case "comment":
+                return
+            case "lambda":
+                self.deferred |= _identifiers(node)
+                self.deferred_dynamic |= _dynamic_calls(node)
+            case "identifier":
+                self.reads.add(node_text(node))
+            case "assignment" | "augmented_assignment":
+                self._assignment(node)
+            case kind if kind in _NESTED_STATEMENTS:
+                self.statement(node)
+            case kind if kind in _SINGLE_CHILD_FIELDS:
+                self._expression_field(node, _SINGLE_CHILD_FIELDS[kind])
+            case _:
+                self._record_bindings(node)
+                for child in node.named_children:
+                    self._expression(child)
 
     def _assignment(self, node: Node) -> None:
         self.writes |= _targets(node.child_by_field_name("left"))
@@ -170,21 +151,26 @@ class _Walker:
         self._expression_field(node, "left")
         self._expression_field(node, "right")
 
+    def _expression_field(self, node: Node, field: str) -> None:
+        child = node.child_by_field_name(field)
+        if child is not None:
+            self._expression(child)
+
     def _record_bindings(self, node: Node) -> None:
-        kind = node.type
-        if kind == "call":
-            self.calls = True
-            self.dynamic |= _dynamic_calls(node, deep=False)
-        elif kind in {"for_statement", "for_in_clause"}:
-            self.writes |= _targets(node.child_by_field_name("left"))
-        elif kind == "as_pattern":
-            self.writes |= _targets(node.child_by_field_name("alias"))
-        elif kind == "named_expression":
-            self.writes |= _targets(node.child_by_field_name("name"))
-        elif kind == "delete_statement":
-            for child in node.named_children:
-                self.writes |= _targets(child)
-                self.mutations |= _mutated(child)
+        match node.type:
+            case "call":
+                self.calls = True
+                self.dynamic |= _dynamic_calls(node, deep=False)
+            case "for_statement" | "for_in_clause":
+                self.writes |= _targets(node.child_by_field_name("left"))
+            case "as_pattern":
+                self.writes |= _targets(node.child_by_field_name("alias"))
+            case "named_expression":
+                self.writes |= _targets(node.child_by_field_name("name"))
+            case "delete_statement":
+                for child in node.named_children:
+                    self.writes |= _targets(child)
+                    self.mutations |= _mutated(child)
 
     def _merge(self, inner: _Walker, *, keep_writes: bool) -> None:
         self.reads |= inner.reads
@@ -243,7 +229,7 @@ class _Walker:
                 parts = [part for part in child.named_children if part.type == "identifier"]
                 if parts:
                     bound = parts[-1] if node.type == "import_from_statement" else parts[0]
-                    self.writes.add(_text(bound))
+                    self.writes.add(node_text(bound))
 
 
 def statement_names(node: Node) -> Names:
@@ -264,36 +250,6 @@ def statement_names(node: Node) -> Names:
     )
 
 
-def expand(names: Names, bodies: Mapping[str, Names]) -> Names:
-    """
-    Add what every same-namespace function or class the statement reads at import time reads and binds.
-
-    Names bound through `global` when called are included; import-time calls and reads are then linked through
-    SHARED_STATE.
-    """
-    reads = set(names.reads)
-    writes = set(names.writes)
-    dynamic = set(names.dynamic)
-    pending = list(names.reads)
-    while pending:
-        body = bodies.get(pending.pop())
-        if body is None:
-            continue
-        writes |= body.deferred_writes
-        dynamic |= body.deferred_dynamic
-        for name in body.deferred:
-            if name not in reads:
-                reads.add(name)
-                pending.append(name)
-    calls = CALL_EFFECT in names.effects
-    effects = names.effects | (frozenset(reads) if calls else frozenset())
-    if calls:
-        writes.add(SHARED_STATE)
-    if reads:
-        reads.add(SHARED_STATE)
-    return replace(names, reads=frozenset(reads), writes=frozenset(writes), effects=effects, dynamic=frozenset(dynamic))
-
-
 def dynamic_reason(all_names: Iterable[Names]) -> str:
     for names in all_names:
         if names.star_import:
@@ -307,7 +263,7 @@ def _targets(node: Node | None) -> set[str]:
     if node is None:
         return set()
     if node.type == "identifier":
-        return {_text(node)}
+        return {node_text(node)}
     if node.type in _TARGET_CONTAINERS:
         names: set[str] = set()
         for child in node.named_children:
@@ -316,16 +272,12 @@ def _targets(node: Node | None) -> set[str]:
     return set()
 
 
-def _text(node: Node) -> str:
-    return (node.text or b"").decode()
-
-
 def _is_pure(target: Node) -> bool:
     if target.type == "attribute":
         attribute = target.child_by_field_name("attribute")
-        name = _text(attribute) if attribute is not None else ""
+        name = node_text(attribute) if attribute is not None else ""
         return name in PURE_DECORATORS or name in _ACCESSOR_DECORATORS
-    return target.type == "identifier" and _text(target) in PURE_DECORATORS
+    return target.type == "identifier" and node_text(target) in PURE_DECORATORS
 
 
 def _root(node: Node) -> str:
@@ -336,7 +288,7 @@ def _root(node: Node) -> str:
         if child is None:
             return ""
         node = child
-    return _text(node) if node.type == "identifier" else ""
+    return node_text(node) if node.type == "identifier" else ""
 
 
 def _identifiers(node: Node) -> set[str]:
@@ -345,7 +297,7 @@ def _identifiers(node: Node) -> set[str]:
     while pending:
         current = pending.pop()
         if current.type == "identifier":
-            names.add(_text(current))
+            names.add(node_text(current))
         pending.extend(current.named_children)
     return names
 
@@ -362,7 +314,7 @@ def _dynamic_calls(node: Node, *, deep: bool = True) -> set[str]:
         current = pending.pop()
         if current.type == "call":
             function = current.child_by_field_name("function")
-            name = _text(function) if function is not None and function.type == "identifier" else ""
+            name = node_text(function) if function is not None and function.type == "identifier" else ""
             arguments = current.child_by_field_name("arguments")
             with_arguments = arguments is not None and bool(arguments.named_children)
             if name in DYNAMIC_CALLS and not (name == "vars" and with_arguments):
@@ -393,6 +345,6 @@ def _global_names(body: Node) -> set[str]:
     while pending:
         current = pending.pop()
         if current.type == "global_statement":
-            names |= {_text(child) for child in current.named_children if child.type == "identifier"}
+            names |= {node_text(child) for child in current.named_children if child.type == "identifier"}
         pending.extend(current.named_children)
     return names

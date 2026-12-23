@@ -1,12 +1,12 @@
-# module-layout
+# conga
 
 Checks and fixes declaration order in Python and Go files.
 
 ```sh
-module-layout PATH...            # report findings
-module-layout --diff PATH...     # print the fix as a diff
-module-layout --fix PATH...      # reorder files in place
-module-layout --format json ...  # machine-readable findings
+conga PATH...            # report findings
+conga --diff PATH...     # print the fix as a diff
+conga --fix PATH...      # reorder files in place
+conga --format json ...  # machine-readable findings
 ```
 
 ## Rules
@@ -23,7 +23,7 @@ All rules are on by default. Import-time dependencies win over `stepdown`.
 
 ## Safe reordering
 
-Moves never break what runs at import time. For Python, module-layout tracks the names
+Moves never break what runs at import time. For Python, conga tracks the names
 each top-level statement and class-body statement reads and binds when its
 module or class body runs: decorators, default values, base classes, class
 bodies and module-level setup. A reference to a function or class in the same
@@ -54,9 +54,9 @@ order.
 
 ## Configuration
 
-module-layout uses the nearest `module-layout.toml`, or a
-`[tool.module-layout]` table in `pyproject.toml`, found by walking up from each
-file to the git root. A `pyproject.toml` without `[tool.module-layout]` is
+conga uses the nearest `conga.toml`, or a
+`[tool.conga]` table in `pyproject.toml`, found by walking up from each
+file to the git root. A `pyproject.toml` without `[tool.conga]` is
 skipped. With no configuration, the
 defaults apply.
 
@@ -76,7 +76,7 @@ paths = ["tests/**", "**/*_test.go"]
 rules = ["kind", "setup"]
 ```
 
-Unknown keys, unknown or repeated rules, and invalid TOML stop module-layout with exit
+Unknown keys, unknown or repeated rules, and invalid TOML stop conga with exit
 code 2. Generated Go files and `.git`, `.venv`, `__pycache__`, `node_modules`,
 `pb` and `vendor` directories are always skipped.
 
@@ -90,5 +90,5 @@ make setup                # install the git hooks (lefthook.yml)
 make lint typecheck test  # everything the pre-push hook runs
 ```
 
-`make lint` runs Ruff, the Semgrep rules in `.semgrep/` and module-layout on its
+`make lint` runs Ruff, complexipy (cognitive complexity 15), the Semgrep rules in `.semgrep/` and conga on its
 own source. Each `.semgrep/X.yml` is tested against the fixtures in `X.py`.

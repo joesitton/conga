@@ -5,9 +5,10 @@ import runpy
 
 import pytest
 
-from module_layout.fix import Unfixable, fixed_source
-from module_layout.languages import extract_go, extract_python
-from module_layout.model import layout_findings
+from conga.findings import layout_findings
+from conga.fix import Unfixable, fixed_source
+from conga.languages.go import extract_go
+from conga.languages.python import extract_python
 
 
 def py_fix(source: str) -> str:
