@@ -33,7 +33,11 @@ conga --diff src    # preview the fix
 conga --fix src     # reorder files in place
 ```
 
-Add `--format json` for machine-readable findings.
+Add `--format json` for machine-readable findings. `reason` says why a file can't be
+fixed; `line` is `null` when the whole file is the problem.
+
+Exit codes: 0 when nothing is left to do, 1 for findings, files that can't be fixed
+or changes that `--diff` shows, and 2 for a wrong option, path or configuration.
 
 ## What it does
 

@@ -132,7 +132,8 @@ fn gap_edit(source: &str, units: &[&Unit], order: &[usize], slot: usize, blank_l
     let text = match original {
         Some(original) => original.to_owned(),
         None => {
-            let indent = &gap[gap.rfind('\n').map_or(0, |newline| newline + 1)..];
+            // Without a newline, the gap only separates two statements on one line: `X = 1; Y = 2`.
+            let indent = gap.rfind('\n').map_or("", |newline| &gap[newline + 1..]);
             "\n".repeat(gap.matches('\n').count().max(blank_lines + 1)) + indent
         }
     };

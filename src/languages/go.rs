@@ -1,8 +1,9 @@
 //! Extract the declaration model from Go sources; Go declarations carry no ordering constraints.
 
 use std::collections::{HashSet, VecDeque};
+use std::ops::Range;
 
-use crate::languages::syntax::{Node, parse, references, span_start};
+use crate::languages::syntax::{Node, parse, references, span_end, span_start};
 use crate::model::{FileLayout, Kind, MemberGroup, Unit};
 
 pub fn extract_go(source: &str) -> FileLayout<'_> {
@@ -15,7 +16,8 @@ pub fn extract_go(source: &str) -> FileLayout<'_> {
         .collect();
     let mut layout = FileLayout::new(1);
     for (index, &node) in nodes.iter().enumerate() {
-        let Some(unit) = unit(node, span_start(&nodes, index, 1), &types) else {
+        let span = span_start(&nodes, index, 1)..span_end(&nodes, index);
+        let Some(unit) = unit(node, span, &types) else {
             continue;
         };
         let (kind, owner) = (unit.kind, unit.owner);
@@ -46,14 +48,14 @@ fn type_names<'s>(node: Node<'s, '_>) -> Vec<&'s str> {
         .collect()
 }
 
-fn unit<'s>(node: Node<'s, '_>, start: usize, types: &HashSet<&str>) -> Option<Unit<'s>> {
-    let new = |kind, name| Unit::new(kind, name, node.line(), start..node.end());
+fn unit<'s>(node: Node<'s, '_>, span: Range<usize>, types: &HashSet<&str>) -> Option<Unit<'s>> {
+    let new = |kind, name| Unit::new(kind, name, node.line(), span.clone());
     match node.kind() {
         "import_declaration" => Some(new(Kind::Import, "")),
         "const_declaration" => Some(new(Kind::Const, "")),
         "var_declaration" => Some(new(Kind::Var, "")),
         "type_declaration" => Some(new(Kind::Class, type_names(node).first().copied().unwrap_or_default())),
-        "function_declaration" => Some(function(node, start, types)),
+        "function_declaration" => Some(function(node, span, types)),
         "method_declaration" => {
             let name = node.field_text("name");
             Some(Unit {
@@ -67,7 +69,7 @@ fn unit<'s>(node: Node<'s, '_>, start: usize, types: &HashSet<&str>) -> Option<U
     }
 }
 
-fn function<'s>(node: Node<'s, '_>, start: usize, types: &HashSet<&str>) -> Unit<'s> {
+fn function<'s>(node: Node<'s, '_>, span: Range<usize>, types: &HashSet<&str>) -> Unit<'s> {
     let name = node.field_text("name");
     let is_init = name == "init";
     let kind = if is_init { Kind::Setup } else { Kind::Function };
@@ -76,7 +78,7 @@ fn function<'s>(node: Node<'s, '_>, start: usize, types: &HashSet<&str>) -> Unit
         anchors_bottom: is_init,
         owner: constructed_type(node, types),
         calls: body_references(node),
-        ..Unit::new(kind, name, node.line(), start..node.end())
+        ..Unit::new(kind, name, node.line(), span)
     }
 }
 

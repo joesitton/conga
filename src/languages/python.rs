@@ -1,8 +1,10 @@
 //! Extract the declaration model from Python sources, with the names each statement uses at import time.
 
+use std::ops::Range;
+
 use crate::languages::import_names::{Statement, with_import_names};
 use crate::languages::python_names::{dynamic_reason, is_import, statement_names};
-use crate::languages::syntax::{Node, parse, references, span_start, unique};
+use crate::languages::syntax::{Node, is_semicolon, parse, references, span_end, span_start, unique};
 use crate::model::{FileLayout, Kind, Unit};
 
 pub fn extract_python(source: &str) -> FileLayout<'_> {
@@ -12,7 +14,7 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
     let mut statements = Vec::new();
     let mut seen_code = false;
     for (index, &node) in nodes.iter().enumerate() {
-        if node.kind() == "comment" {
+        if !is_statement(node) {
             continue;
         }
         let is_first = !seen_code;
@@ -25,7 +27,7 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
             layout.add_group(class.field_text("name"), members(class));
         }
         statements.push(Statement {
-            unit: declaration(node, definition, span_start(&nodes, index, 1)),
+            unit: declaration(node, definition, span_start(&nodes, index, 1)..span_end(&nodes, index)),
             names: statement_names(node),
         });
     }
@@ -36,6 +38,11 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
         layout.declarations.push(unit);
     }
     layout
+}
+
+/// Whether a child of a module or class body is a statement; a semicolon belongs to the one before it.
+fn is_statement(node: Node) -> bool {
+    node.kind() != "comment" && !is_semicolon(node)
 }
 
 fn is_docstring(node: Node) -> bool {
@@ -56,9 +63,9 @@ fn members<'s>(class: Node<'s, '_>) -> Vec<Unit<'s>> {
     let statements = nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| node.kind() != "comment")
+        .filter(|&(_, &node)| is_statement(node))
         .map(|(index, &node)| Statement {
-            unit: member(node, span_start(&nodes, index, 1)),
+            unit: member(node, span_start(&nodes, index, 1)..span_end(&nodes, index)),
             names: statement_names(node),
         })
         .collect();
@@ -66,18 +73,18 @@ fn members<'s>(class: Node<'s, '_>) -> Vec<Unit<'s>> {
     expanded.into_iter().map(|statement| statement.unit).collect()
 }
 
-fn member<'s>(node: Node<'s, '_>, start: usize) -> Unit<'s> {
+fn member<'s>(node: Node<'s, '_>, span: Range<usize>) -> Unit<'s> {
     let definition = definition(node);
     let name = definition.map_or("", |definition| definition.field_text("name"));
     match definition {
         Some(method) if method.kind() == "function_definition" && !is_dunder(name) => Unit {
             private: is_private(name),
             calls: calls(method, node),
-            ..Unit::new(Kind::Method, name, method.line(), start..node.end())
+            ..Unit::new(Kind::Method, name, method.line(), span)
         },
         _ => Unit {
             calls: references(node),
-            ..Unit::new(Kind::Fixed, name, node.line(), start..node.end())
+            ..Unit::new(Kind::Fixed, name, node.line(), span)
         },
     }
 }
@@ -96,8 +103,7 @@ fn calls<'s>(definition: Node<'s, '_>, outer: Node<'s, '_>) -> Vec<&'s str> {
     unique(decorators.chain(definition.field("body")).flat_map(references))
 }
 
-fn declaration<'s>(node: Node<'s, '_>, definition: Option<Node<'s, '_>>, start: usize) -> Unit<'s> {
-    let span = start..node.end();
+fn declaration<'s>(node: Node<'s, '_>, definition: Option<Node<'s, '_>>, span: Range<usize>) -> Unit<'s> {
     if is_import(node) {
         return Unit::new(Kind::Import, "", node.line(), span);
     }

@@ -78,6 +78,82 @@ fn go_section_banner_moves_with_its_declaration() {
 }
 
 #[test]
+fn go_declarations_move_with_the_comment_at_the_end_of_their_line() {
+    let functions = "package p\n\nfunc helper() {} // helps\n\nfunc Run() { helper() } // runs\n";
+    let kinds = "package p\n\nfunc A() {}\n\nvar x = 1; // note\n\ntype T struct{} /* t */ // more\n";
+
+    assert_eq!(
+        fix(extract_go, functions),
+        "package p\n\nfunc Run() { helper() } // runs\n\nfunc helper() {} // helps\n"
+    );
+    assert_eq!(
+        fix(extract_go, kinds),
+        "package p\n\ntype T struct{} /* t */ // more\n\nvar x = 1; // note\n\nfunc A() {}\n"
+    );
+}
+
+#[test]
+fn python_setup_moves_with_the_comment_at_the_end_of_its_line() {
+    let source = "def _h():\n    pass\n\n\nX = 1  # note\n\n\ndef run():\n    _h()\n";
+
+    assert_eq!(
+        fix(extract_python, source),
+        "def run():\n    _h()\n\n\ndef _h():\n    pass\n\n\nX = 1  # note\n"
+    );
+}
+
+#[test]
+fn python_statements_that_share_a_line_move_together() {
+    let source = "def _h():\n    pass\n\n\nX = 1; Y = 2;  # note\n\n\ndef run():\n    _h()\n";
+
+    assert_eq!(
+        fix(extract_python, source),
+        "def run():\n    _h()\n\n\ndef _h():\n    pass\n\n\nX = 1; Y = 2;  # note\n"
+    );
+}
+
+#[test]
+fn python_statements_that_share_a_line_can_get_a_new_neighbor() {
+    let source = concat!(
+        "def _a():\n    pass\n\n\nX = 1; Y = 2\n\n\ndef _b():\n    pass\n\n\n",
+        "def run():\n    _b()\n    _a()\n",
+    );
+
+    assert_eq!(
+        fix(extract_python, source),
+        concat!(
+            "def run():\n    _b()\n    _a()\n\n\ndef _b():\n    pass\n\n\n",
+            "def _a():\n    pass\n\n\nX = 1; Y = 2\n",
+        )
+    );
+}
+
+#[test]
+fn python_comment_below_a_trailing_backslash_belongs_to_the_next_definition() {
+    let source = "def _h():\n    pass\n\n\nX = 1 \\\n# about run\ndef run():\n    _h()\n";
+
+    assert_eq!(
+        fix(extract_python, source),
+        "# about run\ndef run():\n    _h()\n\n\ndef _h():\n    pass\n\n\nX = 1 \\\n\n"
+    );
+}
+
+#[test]
+fn python_class_statements_that_share_a_line_stay_in_place() {
+    let source = "class C:\n    x = 1; y = 2;\n\n    def _h(self): pass;\n\n    def run(self): pass;\n";
+
+    assert_eq!(
+        fix(extract_python, source),
+        "class C:\n    x = 1; y = 2;\n\n    def run(self): pass;\n\n    def _h(self): pass;\n"
+    );
+}
+
+#[test]
+fn python_imports_that_share_a_line_are_not_a_finding() {
+    assert!(messages(extract_python, "import os; import sys\n").is_empty());
+}
+
+#[test]
 fn go_init_must_come_last_and_private_helpers_precede_it() {
     let source = "package p\n\nfunc init() {}\n\nfunc A() {}\n\nfunc helper() {}\n";
 
@@ -324,8 +400,56 @@ fn cli_json_format() {
             "line": 3,
             "message": "private helper helper precedes 1 public definition (line 5); move it below them",
             "fixable": true,
+            "reason": null,
         }])
     );
+}
+
+#[test]
+fn cli_json_says_why_a_file_cannot_be_fixed() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("late.py");
+    fs::write(&target, "def run():\n    pass\n\n\nimport os\n").unwrap();
+
+    let found: serde_json::Value = serde_json::from_str(&conga(&["--format", "json"], &target).out).unwrap();
+
+    assert_eq!(found[0]["fixable"], false);
+    assert!(found[0]["reason"].as_str().unwrap().contains("violations remain"));
+}
+
+#[test]
+fn cli_json_lists_a_file_that_cannot_be_fixed_and_has_no_findings() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("kinds.go");
+    // Kind order is fix-only in Go, so it has no finding.
+    fs::write(&target, b"package p\n\n// caf\xe9\nfunc A() {}\n\nconst Limit = 1\n").unwrap();
+
+    let run = conga(&["--fix", "--format", "json"], &target);
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&run.out).unwrap(),
+        serde_json::json!([{
+            "path": target.to_str().unwrap(),
+            "line": null,
+            "message": "not auto-fixable",
+            "fixable": false,
+            "reason": "the file is not UTF-8",
+        }])
+    );
+}
+
+#[test]
+fn cli_stops_on_a_path_that_does_not_exist() {
+    let directory = tempfile::tempdir().unwrap();
+    let present = directory.path().join("sample.go");
+    fs::write(&present, GO_DISORDER).unwrap();
+
+    let run = conga(&["--fix", present.to_str().unwrap()], &directory.path().join("missing"));
+
+    assert_eq!(run.code, Some(2));
+    assert!(run.err.contains("missing: No such file or directory"));
+    assert_eq!(fs::read_to_string(&present).unwrap(), GO_DISORDER);
 }
 
 #[test]

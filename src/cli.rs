@@ -61,9 +61,12 @@ struct Report {
 #[derive(Serialize)]
 struct JsonFinding<'a> {
     path: String,
-    line: usize,
+    /// Missing when the row is about the whole file.
+    line: Option<usize>,
     message: &'a str,
     fixable: bool,
+    /// Why the file cannot be fixed.
+    reason: Option<&'a str>,
 }
 
 /// Run the command with its arguments, which start with the program's name.
@@ -109,6 +112,9 @@ fn run(arguments: &Arguments) -> Result<ExitCode, Box<dyn Error>> {
 
 /// Source files under paths with the rules their nearest configuration assigns; excluded files are dropped.
 fn targets(paths: &[PathBuf]) -> Result<Vec<Target>, Box<dyn Error>> {
+    for path in paths {
+        in_file(path, fs::metadata(path))?;
+    }
     let mut resolver = ConfigResolver::default();
     let mut targets = Vec::new();
     for path in paths.iter().flat_map(|path| source_files(path)) {
@@ -238,17 +244,25 @@ fn print_text(out: &mut impl Write, reports: &[Report]) -> io::Result<()> {
 }
 
 fn print_json(out: &mut impl Write, reports: &[Report]) -> io::Result<()> {
-    let findings: Vec<JsonFinding> = reports
-        .iter()
-        .flat_map(|report| {
-            report.findings.iter().map(|finding| JsonFinding {
-                path: report.path.display().to_string(),
-                line: finding.line,
-                message: &finding.message,
-                fixable: report.fixed.is_some(),
-            })
-        })
-        .collect();
-    serde_json::to_writer_pretty(&mut *out, &findings)?;
+    let mut rows = Vec::new();
+    for report in reports {
+        let row = |line, message| JsonFinding {
+            path: report.path.display().to_string(),
+            line,
+            message,
+            fixable: report.fixed.is_some(),
+            reason: report.reason.as_deref(),
+        };
+        rows.extend(
+            report
+                .findings
+                .iter()
+                .map(|found| row(Some(found.line), &found.message)),
+        );
+        if report.findings.is_empty() {
+            rows.push(row(None, "not auto-fixable"));
+        }
+    }
+    serde_json::to_writer_pretty(&mut *out, &rows)?;
     writeln!(out)
 }

@@ -150,6 +150,25 @@ pub fn span_start(siblings: &[Node], index: usize, blank_lines: usize) -> usize 
     first.start()
 }
 
+/// End of a declaration, with the semicolons and comments that follow it on its last line.
+pub fn span_end(siblings: &[Node], index: usize) -> usize {
+    let mut end = siblings[index];
+    for &follower in &siblings[index + 1..] {
+        // A comment that starts its line belongs to what is below it, as in `span_start`. It can still be on the row
+        // a statement ends on: after a trailing backslash, Python's statements end at the start of the next line.
+        let belongs = is_semicolon(follower) || (follower.kind() == "comment" && !follower.starts_line());
+        if !belongs || follower.start_row() != end.end_row() {
+            break;
+        }
+        end = follower;
+    }
+    end.end()
+}
+
+pub fn is_semicolon(node: Node) -> bool {
+    matches!(node.kind(), ";" | "empty_statement")
+}
+
 /// Names (including attribute and Go selector names) in order of first appearance, for call order.
 pub fn references<'s>(node: Node<'s, '_>) -> Vec<&'s str> {
     let names = node

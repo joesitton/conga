@@ -14,7 +14,7 @@ use crate::languages::javascript_names::{
     decorators, is_class, is_function_declaration, is_function_value, is_type_declaration, is_value_declaration,
     load_names, references, uses_commonjs_exports, value_names,
 };
-use crate::languages::syntax::{Node, parse, span_start};
+use crate::languages::syntax::{Node, is_semicolon, parse, span_end, span_start};
 use crate::model::{FileLayout, Kind, NameSet, Unit};
 
 /// Comments that tools apply to the whole file; `eslint-disable-next-line` belongs to the line below it.
@@ -138,10 +138,6 @@ fn is_item(node: Node) -> bool {
     !is_semicolon(node) && !matches!(node.kind(), "comment" | "hash_bang_line" | "{" | "}")
 }
 
-fn is_semicolon(node: Node) -> bool {
-    matches!(node.kind(), ";" | "empty_statement")
-}
-
 fn single_items<'s, 't>(siblings: &[Node<'s, 't>]) -> Vec<Item<'s, 't>> {
     let mut items = Vec::new();
     // Where the decorators above a TypeScript class member start; they are its siblings.
@@ -182,14 +178,7 @@ fn end(siblings: &[Node], index: usize) -> usize {
         }
         tail = last.children();
     }
-    let mut end = siblings[index];
-    for &follower in &siblings[index + 1..] {
-        if !(is_semicolon(follower) || follower.kind() == "comment") || follower.start_row() != end.end_row() {
-            break;
-        }
-        end = follower;
-    }
-    end.end()
+    span_end(siblings, index)
 }
 
 /// Whether a node belongs with the one above it: an overload's next signature, or the other accessor.
