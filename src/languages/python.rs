@@ -1,0 +1,118 @@
+//! Extract the declaration model from Python sources, with the names each statement uses at import time.
+
+use crate::languages::import_names::{Statement, with_import_names};
+use crate::languages::python_names::{dynamic_reason, is_import, statement_names};
+use crate::languages::syntax::{Node, parse, references, span_start, unique};
+use crate::model::{FileLayout, Kind, Unit};
+
+pub fn extract_python(source: &str) -> FileLayout<'_> {
+    let tree = parse(tree_sitter_python::LANGUAGE, source);
+    let nodes = Node::root(&tree, source).children();
+    let mut layout = FileLayout::new(2);
+    let mut statements = Vec::new();
+    let mut seen_code = false;
+    for (index, &node) in nodes.iter().enumerate() {
+        if node.kind() == "comment" {
+            continue;
+        }
+        let is_first = !seen_code;
+        seen_code = true;
+        if is_first && is_docstring(node) {
+            continue;
+        }
+        let definition = definition(node);
+        if let Some(class) = definition.filter(|definition| definition.kind() == "class_definition") {
+            layout.add_group(class.field_text("name"), members(class));
+        }
+        statements.push(Statement {
+            unit: declaration(node, definition, span_start(&nodes, index, 1)),
+            names: statement_names(node),
+        });
+    }
+    let expanded = with_import_names(statements);
+    layout.dynamic = dynamic_reason(expanded.iter().map(|statement| &statement.names));
+    for statement in expanded {
+        let unit = layout.add(statement.unit);
+        layout.declarations.push(unit);
+    }
+    layout
+}
+
+fn is_docstring(node: Node) -> bool {
+    node.kind() == "expression_statement" && node.children().first().is_some_and(|child| child.kind() == "string")
+}
+
+fn definition<'s, 't>(node: Node<'s, 't>) -> Option<Node<'s, 't>> {
+    match node.kind() {
+        "decorated_definition" => node.field("definition"),
+        "function_definition" | "class_definition" => Some(node),
+        _ => None,
+    }
+}
+
+/// Methods move; dunder methods and every other class-body statement stay in place.
+fn members<'s>(class: Node<'s, '_>) -> Vec<Unit<'s>> {
+    let nodes = class.field("body").map(Node::children).unwrap_or_default();
+    let statements = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.kind() != "comment")
+        .map(|(index, &node)| Statement {
+            unit: member(node, span_start(&nodes, index, 1)),
+            names: statement_names(node),
+        })
+        .collect();
+    let expanded = with_import_names(statements);
+    expanded.into_iter().map(|statement| statement.unit).collect()
+}
+
+fn member<'s>(node: Node<'s, '_>, start: usize) -> Unit<'s> {
+    let definition = definition(node);
+    let name = definition.map_or("", |definition| definition.field_text("name"));
+    match definition {
+        Some(method) if method.kind() == "function_definition" && !is_dunder(name) => Unit {
+            private: is_private(name),
+            calls: calls(method, node),
+            ..Unit::new(Kind::Method, name, method.line(), start..node.end())
+        },
+        _ => Unit {
+            calls: references(node),
+            ..Unit::new(Kind::Fixed, name, node.line(), start..node.end())
+        },
+    }
+}
+
+fn is_dunder(name: &str) -> bool {
+    name.starts_with("__") && name.ends_with("__")
+}
+
+fn is_private(name: &str) -> bool {
+    name.starts_with('_') && !is_dunder(name)
+}
+
+/// References in a definition's decorators, then its body: the decorators move with it.
+fn calls<'s>(definition: Node<'s, '_>, outer: Node<'s, '_>) -> Vec<&'s str> {
+    let decorators = outer.children().into_iter().filter(|child| child.kind() == "decorator");
+    unique(decorators.chain(definition.field("body")).flat_map(references))
+}
+
+fn declaration<'s>(node: Node<'s, '_>, definition: Option<Node<'s, '_>>, start: usize) -> Unit<'s> {
+    let span = start..node.end();
+    if is_import(node) {
+        return Unit::new(Kind::Import, "", node.line(), span);
+    }
+    let Some(definition) = definition else {
+        return Unit {
+            calls: references(node),
+            ..Unit::new(Kind::Setup, "", node.line(), span)
+        };
+    };
+    let name = definition.field_text("name");
+    let is_class = definition.kind() == "class_definition";
+    let kind = if is_class { Kind::Class } else { Kind::Function };
+    Unit {
+        private: !is_class && is_private(name),
+        calls: calls(definition, node),
+        ..Unit::new(kind, name, definition.line(), span)
+    }
+}

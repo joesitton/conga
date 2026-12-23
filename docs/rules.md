@@ -99,6 +99,13 @@ paths = ["tests/**", "**/*_test.go"]
 rules = ["kind", "setup"]
 ```
 
+In a glob, `**` stands for any number of whole directories, `*` and `?` stay
+within one name, and `[ab]` or `[!ab]` matches one character. Hidden files match,
+case matters, and braces have no special meaning. A glob that starts with `/`
+matches nothing.
+
+A file that is not UTF-8 is checked, but not fixed.
+
 Unknown keys, unknown or repeated rules, and invalid TOML stop conga with exit
 code 2. Generated Go files and `.git`, `.venv`, `__pycache__`, `node_modules`,
 `pb` and `vendor` directories are always skipped. So are JavaScript files that
@@ -107,10 +114,10 @@ exports and have no top-level `import` or `export`.
 
 # Trying a fix on a real project
 
-`scripts/try_project.py` copies a project to a scratch directory, runs its
+`examples/try_project.rs` copies a project to a scratch directory, runs its
 checks, applies `conga --fix` and runs them again. It refuses paths and symlinks
 that lead out of the copy:
 
 ```sh
-uv run scripts/try_project.py ~/my-project --run "npm test" --run "npx tsc --noEmit"
+cargo run --example try_project -- ~/my-project --run "npm test" --run "npx tsc --noEmit"
 ```

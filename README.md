@@ -19,10 +19,10 @@ Works on Python, Go, JavaScript and TypeScript. It checks, and it fixes.
 
 ## Install
 
-Needs Python 3.14 or later and [uv](https://docs.astral.sh/uv/).
+Needs [Rust](https://rustup.rs) 1.90 or later and a C compiler.
 
 ```sh
-uv tool install git+https://github.com/joesitton/conga
+cargo install --git https://github.com/joesitton/conga
 ```
 
 ## Use
@@ -57,9 +57,11 @@ rules = ["kind", "visibility", "setup"] # leaves out "stepdown"
 ## Develop
 
 ```sh
-make bootstrap            # install the locked environment
-make lint typecheck test  # run every check
+make setup      # install the git hooks (needs uv)
+make lint test  # run every check
 ```
+
+Some tests also run `node`, `python3` or `golangci-lint`, and check less without them.
 
 ## License
 
