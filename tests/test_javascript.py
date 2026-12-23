@@ -300,6 +300,14 @@ def test_a_file_wide_comment_stays_at_the_top(comment: str):
     assert fix(source) == f"{comment}\nexport function run() {{\n  helper()\n}}\n\n// Helps.\nfunction helper() {{}}\n"
 
 
+@pytest.mark.parametrize("comment", ["/* eslint-disable */\n", "// About this file.\n\n"])
+def test_a_file_comment_below_a_directive_stays_there(comment: str):
+    header = f"// License.\n'use client'\n'use strict'\n{comment}"
+    source = f"{header}function helper() {{}}\n\nexport function run() {{\n  helper()\n}}\n"
+
+    assert fix(source) == f"{header}export function run() {{\n  helper()\n}}\n\nfunction helper() {{}}\n"
+
+
 def test_a_comment_for_the_next_line_moves_with_it():
     source = "// eslint-disable-next-line\nfunction helper() {}\n\nexport function run() {\n  helper()\n}\n"
 
@@ -344,6 +352,13 @@ def test_cli_skips_bundles_and_commonjs_but_checks_plain_modules(tmp_path: Path,
         "const c = exports.c = 1",
         "Object.defineProperty(exports, 'a', {})",
         "exports.a = a",
+        "(function (root, make) { if (typeof exports === 'object') make(exports) })(this, function (exports) {})",
+        "if (typeof module === 'object') { module.exports = a }",
+        # In Node, a top-level `var` with these names is the CommonJS variable itself.
+        "var exports = exports || {}\nexports.a = a",
+        "var exports\nexports.a = a",
+        "var module = module || {}\nmodule.exports = a",
+        "if (typeof exports === 'undefined') { var exports = {} }\nexports.a = a",
     ],
 )
 def test_cli_skips_every_commonjs_export_form(tmp_path: Path, export: str):
@@ -351,6 +366,26 @@ def test_cli_skips_every_commonjs_export_form(tmp_path: Path, export: str):
     (tmp_path / "common.js").write_text(f"function b() {{}}\n\nfunction a() {{\n  b()\n}}\n\na()\n{export}\n")
 
     assert exit_code(str(tmp_path)) == 0
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "function load() {\n  const exports = {}\n  return exports\n}",
+        "function load() {\n  var exports = {}\n  return () => exports.a\n}",
+        "const { exports } = instance\nexports.start()",
+        "const read = (exports) => exports.a",
+        "const read = exports => exports.a",
+        "function exports() {}\nexports()",
+        "const module = compile()\nmodule.exports.start()",
+        "log('module.exports', module)",
+    ],
+    ids=["local", "local var", "destructured", "parameter", "bare parameter", "function", "own module", "text"],
+)
+def test_cli_checks_a_script_with_its_own_variable_named_exports(tmp_path: Path, own: str):
+    (tmp_path / "script.js").write_text(f"function b() {{}}\n\nfunction a() {{\n  b()\n}}\n\na()\n{own}\n")
+
+    assert exit_code(str(tmp_path)) == 1
 
 
 def test_cli_checks_an_es_module_with_a_variable_named_exports(tmp_path: Path):

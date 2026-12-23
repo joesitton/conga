@@ -22,6 +22,13 @@ class _Edit:
 
 
 def fixed_source(source: bytes, extract: Extractor, rules: frozenset[Rule] = RULES) -> bytes:
+    if b"\n" not in source or source.count(b"\n") != source.count(b"\r\n"):
+        return _reordered(source, extract, rules)
+    # Every line ends the Windows way: reorder with plain newlines, then restore them.
+    return _reordered(source.replace(b"\r\n", b"\n"), extract, rules).replace(b"\n", b"\r\n")
+
+
+def _reordered(source: bytes, extract: Extractor, rules: frozenset[Rule]) -> bytes:
     original = extract(source)
     current = _apply(source, _member_edits(source, original, rules))
     layout = extract(current)

@@ -62,8 +62,9 @@ differences:
   function, or a base class.
 - A file with a syntax error is reported but not fixed. Neither is one where a
   moved statement without a semicolon would join the next one.
-- Comments at the top that apply to the whole file, such as `// @ts-nocheck`,
-  stay there.
+- Directives (`'use strict'`) and comments at the top that apply to the whole
+  file, such as `// @ts-nocheck`, stay there. So does a top comment that only
+  mentions one, such as `// Finds eslint-disable comments.`
 
 Go declarations carry no ordering constraints: package variables initialize by
 dependency, and `init` functions and same-kind declarations keep their relative

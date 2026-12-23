@@ -17,6 +17,7 @@ TYPE_DECLARATIONS = frozenset({"type_alias_declaration", "interface_declaration"
 CLASSES = frozenset({"class_declaration", "abstract_class_declaration", "class"})
 FUNCTION_VALUES = frozenset({"arrow_function", "function_expression", "generator_function"})
 FUNCTION_DECLARATIONS = frozenset({"function_declaration", "generator_function_declaration", "function_signature"})
+VALUE_DECLARATIONS = frozenset({"lexical_declaration", "variable_declaration"})
 
 _FUNCTIONS = FUNCTION_VALUES | FUNCTION_DECLARATIONS | {"method_definition"}
 _FIELDS = frozenset({"public_field_definition", "field_definition"})
@@ -201,6 +202,23 @@ def binding_names(target: Node | None) -> set[str]:
             return set()
 
 
+def value_names(declaration: Node) -> set[str]:
+    """Names a `const`, `let` or `var` statement binds."""
+    declarators = [child for child in declaration.named_children if child.type == "variable_declarator"]
+    return {name for item in declarators for name in binding_names(item.child_by_field_name("name"))}
+
+
+def uses_commonjs_exports(root: Node) -> bool:
+    """Whether a file uses the `exports` or `module.exports` of CommonJS, not a variable of its own with that name."""
+    return any(
+        node.type in _IDENTIFIERS and node_text(node) == "exports"
+        for node in _run_nodes(root, unless_declared="exports")
+    ) or any(
+        node.type == "member_expression" and node_text(node) == "module.exports"
+        for node in _run_nodes(root, unless_declared="module")
+    )
+
+
 def references(node: Node) -> tuple[str, ...]:
     """Names a declaration refers to in order of first appearance, with its own members (`this.x`, `a.#x`)."""
     names: dict[str, None] = {}
@@ -215,12 +233,41 @@ def references(node: Node) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _run_nodes(node: Node) -> Iterator[Node]:
-    """The node and everything under it in source order, without type syntax."""
+def _run_nodes(node: Node, *, unless_declared: str = "") -> Iterator[Node]:
+    """
+    The node and everything under it in source order, without type syntax.
+
+    With unless_declared, functions and blocks that declare that name themselves are left out.
+    """
     pending = [node]
     while pending:
         current = pending.pop()
-        if current.type in _NOT_RUN:
+        if current.type in _NOT_RUN or (unless_declared and unless_declared in _scope_names(current)):
             continue
         yield current
         pending.extend(reversed(current.named_children))
+
+
+def _scope_names(scope: Node) -> set[str]:
+    """
+    Names a function takes as parameters, or a block declares directly.
+
+    A top-level `var` is left out: in Node, `var exports` there is the CommonJS variable itself.
+    """
+    if scope.type in _FUNCTIONS:
+        parameters = scope.child_by_field_name("parameters")
+        targets = [scope.child_by_field_name("parameter"), *(parameters.named_children if parameters else [])]
+        return {name for target in targets for name in binding_names(target)}
+    if scope.type not in {"program", "statement_block"}:
+        return set()
+    ignored = "variable_declaration" if scope.type == "program" else ""
+    statements = [statement for statement in scope.named_children if statement.type != ignored]
+    return {name for statement in statements for name in _declared_names(statement)}
+
+
+def _declared_names(statement: Node) -> set[str]:
+    if statement.type in VALUE_DECLARATIONS:
+        return value_names(statement)
+    if statement.type in FUNCTION_DECLARATIONS | CLASSES:
+        return binding_names(statement.child_by_field_name("name"))
+    return set()

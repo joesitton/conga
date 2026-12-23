@@ -10,6 +10,7 @@ from conga.cli import main
 from conga.findings import layout_findings
 from conga.fix import Unfixable, fixed_source
 from conga.languages.go import extract_go
+from conga.languages.javascript import extract_typescript
 from conga.languages.python import extract_python
 
 PATH = Path("sample")
@@ -215,6 +216,34 @@ def test_python_import_below_code_is_reported_and_not_fixable():
     assert messages(extract_python, source) == ["import appears after module code at line 1; move it up"]
     with pytest.raises(Unfixable):
         fixed_source(source.encode(), extract_python)
+
+
+@pytest.mark.parametrize(
+    ("extract", "source"),
+    [
+        (
+            extract_python,
+            (
+                "X = 1\ndef _h():\n    return 1  # one\nY = 2\n\nclass C:\n    def _p(self):\n        pass\n"
+                "    def run(self):\n        self._p()\n\ndef run():\n    return _h()\n"
+            ),
+        ),
+        (extract_go, GO_CONSTRUCTOR_DISORDER + "\nconst Limit = 1\n\nfunc Run() { helper() }\n"),
+        (
+            extract_typescript,
+            (
+                "const x = 1\nfunction helper() {} // helps\nclass A {\n  #p() {}\n  run() {}\n}\n\n"
+                "export function run() {\n  helper()\n}\n"
+            ),
+        ),
+    ],
+    ids=["python", "go", "typescript"],
+)
+def test_a_fix_keeps_windows_line_endings(extract, source: str):
+    fixed = fixed_source(source.encode(), extract)
+    assert fixed != source.encode()
+
+    assert fixed_source(source.replace("\n", "\r\n").encode(), extract) == fixed.replace(b"\n", b"\r\n")
 
 
 def test_cli_check_diff_and_fix_modes(tmp_path: Path, capsys: pytest.CaptureFixture[str]):

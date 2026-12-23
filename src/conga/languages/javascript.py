@@ -19,16 +19,17 @@ from conga.languages.javascript_names import (
     FUNCTION_DECLARATIONS,
     FUNCTION_VALUES,
     TYPE_DECLARATIONS,
-    binding_names,
+    VALUE_DECLARATIONS,
     decorators,
     load_names,
     references,
+    uses_commonjs_exports,
+    value_names,
 )
 from conga.languages.syntax import field_text, line_number, node_text, root_node, span_start
 from conga.model import FileLayout, MemberGroup, Unit
 
 _TYPESCRIPT_SUFFIXES = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
-_VALUE_DECLARATIONS = {"lexical_declaration", "variable_declaration"}
 _SIGNATURES = {"function_signature", "method_signature", "abstract_method_signature"}
 _METHODS = {"method_definition", "method_signature", "abstract_method_signature"}
 _SEMICOLONS = {";", "empty_statement"}
@@ -67,17 +68,14 @@ def is_bundle_or_commonjs(path: Path, source: bytes) -> bool:
     """Whether a JS file is built from the TypeScript file beside it, or exports through CommonJS."""
     if any(path.with_suffix(suffix).is_file() for suffix in _TYPESCRIPT_SUFFIXES[path.suffix]):
         return True
-    statements = root_node(tree_sitter_javascript.language(), source).children
-    if any(node.type in {"import_statement", "export_statement"} for node in statements):
-        return False
-    return any(_uses_commonjs_exports(node) for node in statements)
+    root = root_node(tree_sitter_javascript.language(), source)
+    is_es_module = any(node.type in {"import_statement", "export_statement"} for node in root.children)
+    return not is_es_module and uses_commonjs_exports(root)
 
 
 def _extract(language: object, source: bytes) -> FileLayout:
     root = root_node(language, source)
     items = _items(source, root.children)
-    while items and _is_directive(items[0].node):
-        items.pop(0)
     exported = _exported_names(root.children)
     layout = FileLayout(dynamic="the file has a syntax error" if root.has_error else "")
     layout.entry = not exported and not any(_exports_declaration(item.node) for item in items)
@@ -105,7 +103,7 @@ def _items(source: bytes, siblings: Sequence[Node]) -> list[_Item]:
 
 
 def _single_items(source: bytes, siblings: Sequence[Node]) -> Iterator[_Item]:
-    siblings = _below_file_comments(siblings)
+    siblings = _below_file_header(siblings)
     # Where the decorators above a TypeScript class member start; they are its siblings.
     above: int | None = None
     # A comment set apart at the top describes the file, not its first statement.
@@ -123,15 +121,20 @@ def _single_items(source: bytes, siblings: Sequence[Node]) -> Iterator[_Item]:
         blank_lines = 1
 
 
-def _below_file_comments(siblings: Sequence[Node]) -> Sequence[Node]:
-    """The siblings without the leading comments that apply to the whole file, which stay at the top."""
+def _below_file_header(siblings: Sequence[Node]) -> Sequence[Node]:
+    """The siblings without the leading directives and comments that apply to the whole file, which stay at the top."""
     below = 0
     for index, node in enumerate(siblings):
-        if node.type not in _NOT_ITEMS:
-            break
-        if node.type == "comment" and _FILE_COMMENT.search(node_text(node)):
+        if _is_directive(node) or (node.type == "comment" and _FILE_COMMENT.search(node_text(node))):
             below = index + 1
+        elif node.type not in _NOT_ITEMS:
+            break
     return siblings[below:]
+
+
+def _is_directive(node: Node) -> bool:
+    """Whether a leading statement is a directive such as `'use strict'`."""
+    return node.type == "expression_statement" and node.named_children[0].type == "string"
 
 
 def _end(siblings: Sequence[Node], index: int) -> int:
@@ -169,10 +172,6 @@ def _declared(node: Node) -> Node:
 
 def _is_accessor(node: Node) -> bool:
     return any(child.type in {"get", "set"} for child in node.children)
-
-
-def _is_directive(node: Node) -> bool:
-    return node.type == "expression_statement" and node.named_children[0].type == "string"
 
 
 def _exported_names(nodes: Sequence[Node]) -> set[str]:
@@ -238,24 +237,19 @@ def _declaration(item: _Item, exported: set[str]) -> Unit:
     calls = references(item.node)
     if declared.type in CLASSES | {"enum_declaration"}:
         return Unit("class", name, line, start, end, calls=calls)
-    names = _value_names(declared) if declared.type in _VALUE_DECLARATIONS else {name}
+    names = value_names(declared) if declared.type in VALUE_DECLARATIONS else {name}
     public = _exports_declaration(item.node) or bool(names & exported)
     if declared.type in FUNCTION_DECLARATIONS | FUNCTION_VALUES or _is_function_constant(declared):
         return Unit("function", next(iter(names)), line, start, end, private=not public, calls=calls)
-    if declared.type in _VALUE_DECLARATIONS and public:
+    if declared.type in VALUE_DECLARATIONS and public:
         return Unit("const", ", ".join(sorted(names)), line, start, end, calls=calls)
     return Unit("fixed", "", line, start, end, calls=calls)
-
-
-def _value_names(declaration: Node) -> set[str]:
-    declarators = [child for child in declaration.named_children if child.type == "variable_declarator"]
-    return {name for item in declarators for name in binding_names(item.child_by_field_name("name"))}
 
 
 def _is_function_constant(declaration: Node) -> bool:
     """Whether a declaration only names a function: `const run = () => ...`."""
     declarators = [child for child in declaration.named_children if child.type == "variable_declarator"]
-    if declaration.type not in _VALUE_DECLARATIONS or len(declarators) != 1:
+    if declaration.type not in VALUE_DECLARATIONS or len(declarators) != 1:
         return False
     name, value = declarators[0].child_by_field_name("name"), declarators[0].child_by_field_name("value")
     if name is None or name.type != "identifier":
@@ -280,8 +274,3 @@ def _with_handed_over(statements: Sequence[Statement]) -> list[Statement]:
             names = replace(names, reads=handed_over)
         result.append(Statement(statement.unit, names))
     return result
-
-
-def _uses_commonjs_exports(statement: Node) -> bool:
-    names = references(statement)
-    return "exports" in names or ("module" in names and "module.exports" in node_text(statement))
