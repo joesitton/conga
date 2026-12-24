@@ -39,6 +39,17 @@ fixed; `line` is `null` when the whole file is the problem.
 Exit codes: 0 when nothing is left to do, 1 for findings, files that can't be fixed
 or changes that `--diff` shows, and 2 for a wrong option, path or configuration.
 
+To check only the files in each commit, call it from a git hook. With
+[lefthook](https://lefthook.dev), in `lefthook.yml`:
+
+```yaml
+pre-commit:
+  jobs:
+    - name: declaration order
+      glob: "*.{py,go,js,jsx,mjs,cjs,ts,mts,cts,tsx,rs}"
+      run: conga {staged_files}
+```
+
 ## What it does
 
 - **Reads top-down.** Types first, then public code, then each private helper below its first caller.
