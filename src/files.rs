@@ -22,9 +22,13 @@ pub fn targets(paths: &[PathBuf]) -> Result<Vec<Target>, Box<dyn Error>> {
     for path in paths {
         in_file(path, fs::metadata(path))?;
     }
+    let mut files = Vec::new();
+    for path in paths {
+        files.extend(source_files(path)?);
+    }
     let mut resolver = ConfigResolver::default();
     let mut targets = Vec::new();
-    for path in paths.iter().flat_map(|path| source_files(path)) {
+    for path in files {
         let Some(language) = language_of(&path) else {
             continue;
         };
@@ -44,34 +48,36 @@ pub fn in_file<T>(path: &Path, result: io::Result<T>) -> Result<T, String> {
 }
 
 /// The path itself when it is a file, or the files under it in sorted order.
-fn source_files(path: &Path) -> Vec<PathBuf> {
+fn source_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     let root: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
     let mut files = Vec::new();
     if root.is_file() {
         files.push(root);
     } else {
-        collect_files(&root, &mut files);
+        collect_files(&root, &mut files)?;
         files.sort();
     }
     files.retain(|file| {
         let skipped = |part: Component| SKIPPED_PARTS.iter().any(|name| part.as_os_str() == *name);
         language_of(file).is_some() && !file.components().any(skipped)
     });
-    files
+    Ok(files)
 }
 
 /// Add every file under a directory; symlinks to directories are not followed.
-fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) {
+fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let is_current = directory.as_os_str().is_empty();
-    let entries = fs::read_dir(if is_current { Path::new(".") } else { directory });
-    for entry in entries.into_iter().flatten().flatten() {
+    let listed = if is_current { Path::new(".") } else { directory };
+    for entry in in_file(listed, fs::read_dir(listed))? {
+        let entry = in_file(listed, entry)?;
         let path = directory.join(entry.file_name());
-        if entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
+        if in_file(&path, entry.file_type())?.is_dir() {
             if !SKIPPED_PARTS.iter().any(|name| entry.file_name() == *name) {
-                collect_files(&path, files);
+                collect_files(&path, files)?;
             }
         } else if path.is_file() {
             files.push(path);
         }
     }
+    Ok(())
 }

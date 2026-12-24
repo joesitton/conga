@@ -177,6 +177,30 @@ fn cli_names_the_first_unreadable_file_and_fixes_nothing() {
 }
 
 #[test]
+fn cli_stops_on_a_directory_it_cannot_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let present = directory.path().join("sample.go");
+    fs::write(&present, GO_DISORDER).unwrap();
+    let locked = directory.path().join("sub/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let is_readable = fs::read_dir(&locked).is_ok();
+
+    let run = conga(&["--fix"], directory.path());
+
+    // The temporary directory can only be removed when it is readable again.
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    if is_readable {
+        // Root can read every directory.
+        writeln!(io::stderr(), "skipped: file permissions do not apply to this user").unwrap();
+        return;
+    }
+    assert_eq!(run.code, Some(2));
+    assert!(run.err.contains("sub/locked: Permission denied"), "{}", run.err);
+    assert_eq!(fs::read_to_string(&present).unwrap(), GO_DISORDER);
+}
+
+#[test]
 fn cli_accepts_a_file_that_is_not_utf8_when_it_needs_no_fix() {
     let directory = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &[u8]| fs::write(directory.path().join(name), text).unwrap();
