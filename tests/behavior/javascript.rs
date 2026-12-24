@@ -505,10 +505,6 @@ fn fix(source: &str) -> String {
     fixed
 }
 
-fn messages(source: &str) -> Vec<String> {
-    support::messages(extract_typescript, source)
-}
-
 /// What running a module prints, and whether it crashes.
 fn load_outcome(source: &str) -> (Option<i32>, String) {
     let directory = tempfile::tempdir().unwrap();
@@ -516,6 +512,10 @@ fn load_outcome(source: &str) -> (Option<i32>, String) {
     fs::write(&module, source).unwrap();
     let done = Command::new("node").arg("--no-warnings").arg(&module).output().unwrap();
     (done.status.code(), String::from_utf8(done.stdout).unwrap())
+}
+
+fn messages(source: &str) -> Vec<String> {
+    support::messages(extract_typescript, source)
 }
 
 /// The exit code for a script that is out of order and ends with some code.

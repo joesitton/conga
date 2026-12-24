@@ -46,37 +46,6 @@ fn reordered(source: &str, extract: Extractor, rules: &Rules) -> Result<String, 
     Ok(fixed)
 }
 
-/// Apply the steps in order. Extracting is the slow part, so only a step that changes the source causes another one.
-fn after_steps(
-    source: &str,
-    layout: &FileLayout,
-    steps: &[Step],
-    extract: Extractor,
-    rules: &Rules,
-) -> Result<String, Unfixable> {
-    for (index, step) in steps.iter().enumerate() {
-        let edits = step(source, layout, rules)?;
-        if !edits.is_empty() {
-            let changed = apply(source, edits);
-            let changed_layout = extract(&changed);
-            refuse_joined_statements(layout, &changed_layout)?;
-            return after_steps(&changed, &changed_layout, &steps[index + 1..], extract, rules);
-        }
-    }
-    refuse_remaining_disorder(layout, rules)?;
-    Ok(source.to_owned())
-}
-
-fn apply(source: &str, mut edits: Vec<Edit>) -> String {
-    let mut result = source.to_owned();
-    // From the end, so earlier offsets stay valid.
-    edits.sort_by_key(|edit| Reverse(edit.range.start));
-    for edit in edits {
-        result.replace_range(edit.range, &edit.text);
-    }
-    result
-}
-
 fn member_edits(source: &str, layout: &FileLayout, rules: &Rules) -> Result<Vec<Edit>, Unfixable> {
     let mut edits = Vec::new();
     for group in &layout.groups {
@@ -140,23 +109,6 @@ fn gap_edit(source: &str, units: &[&Unit], order: &[usize], slot: usize, blank_l
     (text != gap).then_some(Edit { range, text })
 }
 
-/// Refuse a move that made two statements parse as one, or stopped the file from parsing.
-fn refuse_joined_statements(before: &FileLayout, after: &FileLayout) -> Result<(), Unfixable> {
-    if after.statement_count != before.statement_count || (after.dynamic.is_some() && before.dynamic.is_none()) {
-        return Err(refusal(
-            "a moved statement would join the next one; end it with a semicolon, then fix again",
-        ));
-    }
-    if after.has_error && !before.has_error {
-        return Err(refusal("reordering would cause a syntax error; reorder by hand"));
-    }
-    Ok(())
-}
-
-fn refusal(reason: &str) -> Unfixable {
-    Unfixable(reason.to_owned())
-}
-
 /// Go-only declaration-kind order; Go initializes package state by dependency, so moves are safe.
 fn kind_edits(source: &str, layout: &FileLayout, rules: &Rules) -> Result<Vec<Edit>, Unfixable> {
     if !rules.contains(&Rule::Kind) {
@@ -187,6 +139,54 @@ fn callables<'a, 's>(layout: &'a FileLayout<'s>) -> Vec<&'a Unit<'s>> {
     let mut units = layout.select(&layout.kind_units);
     units.retain(|unit| matches!(unit.kind, Kind::Function | Kind::Method));
     units
+}
+
+/// Apply the steps in order. Extracting is the slow part, so only a step that changes the source causes another one.
+fn after_steps(
+    source: &str,
+    layout: &FileLayout,
+    steps: &[Step],
+    extract: Extractor,
+    rules: &Rules,
+) -> Result<String, Unfixable> {
+    for (index, step) in steps.iter().enumerate() {
+        let edits = step(source, layout, rules)?;
+        if !edits.is_empty() {
+            let changed = apply(source, edits);
+            let changed_layout = extract(&changed);
+            refuse_joined_statements(layout, &changed_layout)?;
+            return after_steps(&changed, &changed_layout, &steps[index + 1..], extract, rules);
+        }
+    }
+    refuse_remaining_disorder(layout, rules)?;
+    Ok(source.to_owned())
+}
+
+fn apply(source: &str, mut edits: Vec<Edit>) -> String {
+    let mut result = source.to_owned();
+    // From the end, so earlier offsets stay valid.
+    edits.sort_by_key(|edit| Reverse(edit.range.start));
+    for edit in edits {
+        result.replace_range(edit.range, &edit.text);
+    }
+    result
+}
+
+/// Refuse a move that made two statements parse as one, or stopped the file from parsing.
+fn refuse_joined_statements(before: &FileLayout, after: &FileLayout) -> Result<(), Unfixable> {
+    if after.statement_count != before.statement_count || (after.dynamic.is_some() && before.dynamic.is_none()) {
+        return Err(refusal(
+            "a moved statement would join the next one; end it with a semicolon, then fix again",
+        ));
+    }
+    if after.has_error && !before.has_error {
+        return Err(refusal("reordering would cause a syntax error; reorder by hand"));
+    }
+    Ok(())
+}
+
+fn refusal(reason: &str) -> Unfixable {
+    Unfixable(reason.to_owned())
 }
 
 fn refuse_remaining_disorder(result: &FileLayout, rules: &Rules) -> Result<(), Unfixable> {

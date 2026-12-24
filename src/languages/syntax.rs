@@ -113,17 +113,17 @@ impl<'s, 't> Node<'s, 't> {
         self.start_row() + 1
     }
 
-    /// Whether only whitespace precedes the node on its line.
-    fn starts_line(self) -> bool {
-        let above = &self.source[..self.start()];
-        is_blank(&above[above.rfind('\n').map_or(0, |newline| newline + 1)..])
-    }
-
     fn with(self, inner: tree_sitter::Node<'t>) -> Self {
         Node {
             inner,
             source: self.source,
         }
+    }
+
+    /// Whether only whitespace precedes the node on its line.
+    fn starts_line(self) -> bool {
+        let above = &self.source[..self.start()];
+        is_blank(&above[above.rfind('\n').map_or(0, |newline| newline + 1)..])
     }
 }
 
@@ -142,7 +142,9 @@ pub fn span_start(siblings: &[Node], index: usize, blank_lines: usize) -> usize 
     let mut first = siblings[index];
     for &previous in siblings[..index].iter().rev() {
         let adjacent = first.start_row() <= previous.end_row() + blank_lines + 1;
-        if previous.kind() != "comment" || !adjacent || !previous.starts_line() {
+        // Rust's `//!` (an `inner` doc comment) documents what contains it, not the item below.
+        let belongs = is_comment(previous) && previous.starts_line() && previous.field("inner").is_none();
+        if !belongs || !adjacent {
             break;
         }
         first = previous;
@@ -156,15 +158,19 @@ pub fn span_end(siblings: &[Node], index: usize) -> usize {
     for &follower in &siblings[index + 1..] {
         // A comment that starts its line belongs to what is below it, as in `span_start`. It can still be on the row
         // a statement ends on: after a trailing backslash, Python's statements end at the start of the next line.
-        let belongs = is_semicolon(follower)
-            || is_line_continuation(follower)
-            || (follower.kind() == "comment" && !follower.starts_line());
+        // Rust's `///` (an `outer` doc comment) documents the next item wherever it starts.
+        let is_trailing_comment = is_comment(follower) && !follower.starts_line() && follower.field("outer").is_none();
+        let belongs = is_semicolon(follower) || is_line_continuation(follower) || is_trailing_comment;
         if !belongs || follower.start_row() != end.end_row() {
             break;
         }
         end = follower;
     }
     end.end()
+}
+
+pub fn is_comment(node: Node) -> bool {
+    matches!(node.kind(), "comment" | "line_comment" | "block_comment")
 }
 
 pub fn is_semicolon(node: Node) -> bool {

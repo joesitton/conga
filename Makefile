@@ -10,14 +10,17 @@ help: ## Show available targets
 setup: ## Install the git hooks
 	@lefthook="$$(sed -n 's/^lefthook: //p' lefthook.yml)"; $$lefthook validate && $$lefthook install
 
-.PHONY: lint format-check lint-clippy
-lint: format-check lint-clippy ## Run every lint check
+.PHONY: lint format-check lint-clippy lint-layout
+lint: format-check lint-clippy lint-layout ## Run every lint check
 
 format-check: ## Verify formatting
 	@cargo fmt --check
 
 lint-clippy: ## Run Clippy; warnings are errors
 	@cargo clippy --locked --all-targets -- -D warnings
+
+lint-layout: ## Check declaration order with this checkout's conga
+	@cargo run --locked --quiet -- src tests examples
 
 .PHONY: format
 format: ## Apply formatting

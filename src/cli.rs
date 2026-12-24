@@ -20,7 +20,7 @@ use crate::model::Rules;
 
 const SKIPPED_PARTS: [&str; 6] = [".git", ".venv", "__pycache__", "node_modules", "pb", "vendor"];
 
-/// Check, preview, or fix declaration order for Python, Go, JavaScript and TypeScript files.
+/// Check, preview, or fix declaration order for Python, Go, JavaScript, TypeScript and Rust files.
 #[derive(Parser)]
 #[command(name = "conga", version, args_override_self = true)]
 struct Arguments {
@@ -131,6 +131,11 @@ fn targets(paths: &[PathBuf]) -> Result<Vec<Target>, Box<dyn Error>> {
     Ok(targets)
 }
 
+/// Name the file an operation failed on.
+fn in_file<T>(path: &Path, result: io::Result<T>) -> Result<T, String> {
+    result.map_err(|error| format!("{}: {error}", path.display()))
+}
+
 /// The path itself when it is a file, or the files under it in sorted order.
 fn source_files(path: &Path) -> Vec<PathBuf> {
     let root: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
@@ -162,11 +167,6 @@ fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) {
             files.push(path);
         }
     }
-}
-
-/// Name the file an operation failed on.
-fn in_file<T>(path: &Path, result: io::Result<T>) -> Result<T, String> {
-    result.map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Report findings; compute a fix when there are findings or when rewriting.

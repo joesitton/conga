@@ -58,6 +58,78 @@ struct Caller<'a, 's> {
     calls: Cow<'a, [&'s str]>,
 }
 
+struct Stepdown<'a, 's> {
+    units: &'a [&'a Unit<'s>],
+    /// Helpers without a position yet, by name; those that share a name (overloads) stay together.
+    waiting: HashMap<&'a str, Vec<usize>>,
+    position: Vec<Option<usize>>,
+    placed: usize,
+}
+
+impl Stepdown<'_, '_> {
+    fn visit(&mut self, calls: &[&str]) {
+        for name in calls {
+            self.place(name);
+        }
+    }
+
+    /// Give the helpers with this name the next positions, then place what they call.
+    fn place(&mut self, name: &str) {
+        let Some(group) = self.waiting.remove(name) else {
+            return;
+        };
+        for &index in &group {
+            self.position[index] = Some(self.placed);
+            self.placed += 1;
+        }
+        let units = self.units;
+        for index in group {
+            self.visit(&units[index].calls);
+        }
+    }
+}
+
+/// What limits the slots each unit may take. The first three lists are parallel to the units.
+struct Slotting {
+    /// The first slot below every unmoving unit it must stay below.
+    earliest: Vec<usize>,
+    /// The first unmoving unit it must stay above; it has to land in a slot before it.
+    deadlines: Vec<usize>,
+    /// How many movable units it must stay below have no slot yet.
+    blockers: Vec<usize>,
+    /// Movable units without a slot yet, in source order.
+    waiting: Vec<usize>,
+}
+
+impl Slotting {
+    /// Units that may fill the slot, narrowed to those whose deadline leaves no spare slot, so a rank preference
+    /// cannot strand them. `free` holds this slot and the later ones.
+    fn candidates(&self, slot: usize, free: &[usize]) -> Vec<usize> {
+        let mut candidates: Vec<usize> = self
+            .waiting
+            .iter()
+            .copied()
+            .filter(|&index| self.fits(index, slot))
+            .collect();
+        let mut deadlines: Vec<usize> = self.waiting.iter().map(|&index| self.deadlines[index]).collect();
+        deadlines.sort_unstable();
+        let mut due = 0;
+        for group in deadlines.chunk_by(|first, second| first == second) {
+            let limit = group[0];
+            due += group.len();
+            if due >= free.partition_point(|&other| other < limit) {
+                candidates.retain(|&index| self.deadlines[index] <= limit);
+                break;
+            }
+        }
+        candidates
+    }
+
+    fn fits(&self, index: usize, slot: usize) -> bool {
+        self.blockers[index] == 0 && (self.earliest[index]..self.deadlines[index]).contains(&slot)
+    }
+}
+
 /// Plan the top-level declarations.
 pub fn declaration_plan(layout: &FileLayout, rules: &Rules) -> Result<Plan, PlanError> {
     let declarations = layout.select(&layout.declarations);
@@ -95,12 +167,13 @@ pub fn member_plan(layout: &FileLayout, group: &MemberGroup, rules: &Rules) -> R
 
 /// Target rank per declaration; None marks units that stay where they are (imports, early setup).
 pub fn declaration_ranks(declarations: &[&Unit], rules: &Rules) -> Vec<Option<Rank>> {
-    let mut below_private = false;
+    // Whether a private helper, or a unit that moves to the bottom, is above.
+    let mut below_later = false;
     declarations
         .iter()
         .map(|unit| {
-            let rank = declaration_rank(unit, rules, below_private);
-            below_private |= unit.private;
+            let rank = declaration_rank(unit, rules, below_later);
+            below_later |= unit.private || rank == Some(Rank::Bottom);
             rank
         })
         .collect()
@@ -139,34 +212,6 @@ pub fn constructor_order(units: &[&Unit]) -> Vec<usize> {
         }
     }
     order
-}
-
-fn is_constructor(unit: &Unit) -> bool {
-    unit.kind == Kind::Function && !unit.owner.is_empty()
-}
-
-fn declaration_rank(unit: &Unit, rules: &Rules, below_private: bool) -> Option<Rank> {
-    match unit.kind {
-        Kind::Import | Kind::Fixed => None,
-        // An exported JS value: it only moves to get above a private function.
-        Kind::Const => (below_private && rules.contains(&Rule::Visibility)).then_some(Rank::Public),
-        Kind::Setup => (rules.contains(&Rule::Setup) && (unit.anchors_bottom || below_private)).then_some(Rank::Bottom),
-        Kind::Class if rules.contains(&Rule::Kind) => Some(Rank::Type),
-        Kind::Class => Some(Rank::Public),
-        _ => Some(visibility_rank(unit, rules)),
-    }
-}
-
-fn visibility_rank(unit: &Unit, rules: &Rules) -> Rank {
-    if unit.private && rules.contains(&Rule::Visibility) {
-        Rank::Private
-    } else {
-        Rank::Public
-    }
-}
-
-fn member_rank(member: &Unit, rules: &Rules) -> Option<Rank> {
-    (member.kind != Kind::Fixed).then(|| visibility_rank(member, rules))
 }
 
 /// Declarations and members in the order every move except stepdown leaves them.
@@ -233,146 +278,6 @@ fn declaration_places(layout: &FileLayout, ranks: &[Option<Rank>], origins: &[is
     Ok(places)
 }
 
-/// Place one group's members: inside their class and after it, or in their own slots for Go receivers.
-fn place_members(layout: &FileLayout, group: &MemberGroup, rules: &Rules, origins: &[isize], places: &mut [Place]) {
-    let Some(&first) = group.members.first() else {
-        return;
-    };
-    let order = match member_plan(layout, group, rules) {
-        Ok(plan) => plan.order,
-        Err(PlanError(_)) => (0..group.members.len()).collect(),
-    };
-    let container = layout
-        .declarations
-        .iter()
-        .find(|&&unit| layout.units[unit].kind == Kind::Class && layout.units[unit].contains(&layout.units[first]))
-        .map(|&unit| places[unit].slot);
-    for (slot, planned) in order.into_iter().enumerate() {
-        let origin = origins[group.members[slot]];
-        places[group.members[planned]] = match container {
-            None => Place {
-                slot: origin,
-                offset: origin,
-            },
-            Some(container) => Place {
-                slot: container,
-                offset: container + 1 + slot as isize,
-            },
-        };
-    }
-}
-
-/// Place the constructors that sit below the first method of the type they build: just above it.
-fn place_constructors(layout: &FileLayout, places: &mut [Place]) {
-    let mut first_methods: HashMap<&str, Place> = HashMap::new();
-    for &index in layout.groups.iter().flat_map(|group| &group.members) {
-        let member = &layout.units[index];
-        if member.kind == Kind::Method {
-            let first = first_methods.entry(member.owner).or_insert(places[index]);
-            *first = places[index].min(*first);
-        }
-    }
-    for &index in &layout.declarations {
-        let unit = &layout.units[index];
-        if let Some(first) = first_methods.get(unit.owner)
-            && is_constructor(unit)
-            && *first < places[index]
-        {
-            places[index] = Place {
-                slot: first.slot,
-                offset: first.offset - 1,
-            };
-        }
-    }
-}
-
-/// A unit's calls; for a class whose methods move, without the calls its methods make.
-///
-/// Its own calls in source order would follow the methods' old order, so keep only the names its methods don't call
-/// (class attributes, dunder methods); the methods call the rest, in their planned order.
-fn calls_outside_members<'a, 's>(layout: &'a FileLayout<'s>, unit: &'a Unit<'s>) -> Cow<'a, [&'s str]> {
-    if unit.kind != Kind::Class {
-        return Cow::Borrowed(&unit.calls);
-    }
-    let called: HashSet<&str> = layout
-        .groups
-        .iter()
-        .flat_map(|group| &group.members)
-        .map(|&member| &layout.units[member])
-        .filter(|member| unit.contains(member))
-        .flat_map(|member| member.calls.iter().copied())
-        .collect();
-    Cow::Owned(
-        unit.calls
-            .iter()
-            .copied()
-            .filter(|name| !called.contains(name))
-            .collect(),
-    )
-}
-
-/// Priority that orders private helpers depth-first from their callers.
-///
-/// Each helper goes right after the first caller that reaches it, in call order (callers come in the order they will
-/// end up in). Helpers nothing calls keep their order after the rest.
-fn stepdown_priority(layout: &FileLayout, indices: &[usize], ranks: &[Option<Rank>], callers: &[Caller]) -> Vec<usize> {
-    let units = layout.select(indices);
-    let is_helper = |&index: &usize| ranks[index] == Some(Rank::Private) && !units[index].name.is_empty();
-    let helpers: Vec<usize> = (0..units.len()).filter(is_helper).collect();
-    let mut waiting: HashMap<&str, Vec<usize>> = HashMap::new();
-    for &index in &helpers {
-        waiting.entry(&units[index].name).or_default().push(index);
-    }
-    let mut stepdown = Stepdown {
-        units: &units,
-        waiting,
-        position: vec![None; units.len()],
-        placed: 0,
-    };
-    let helper_units: HashSet<usize> = helpers.iter().map(|&index| indices[index]).collect();
-    for caller in callers {
-        if !helper_units.contains(&caller.unit) {
-            stepdown.visit(&caller.calls);
-        }
-    }
-    for index in helpers {
-        stepdown.place(&units[index].name);
-    }
-    let position = stepdown.position.into_iter().enumerate();
-    position.map(|(index, position)| position.unwrap_or(index)).collect()
-}
-
-struct Stepdown<'a, 's> {
-    units: &'a [&'a Unit<'s>],
-    /// Helpers without a position yet, by name; those that share a name (overloads) stay together.
-    waiting: HashMap<&'a str, Vec<usize>>,
-    position: Vec<Option<usize>>,
-    placed: usize,
-}
-
-impl Stepdown<'_, '_> {
-    fn visit(&mut self, calls: &[&str]) {
-        for name in calls {
-            self.place(name);
-        }
-    }
-
-    /// Give the helpers with this name the next positions, then place what they call.
-    fn place(&mut self, name: &str) {
-        let Some(group) = self.waiting.remove(name) else {
-            return;
-        };
-        for &index in &group {
-            self.position[index] = Some(self.placed);
-            self.placed += 1;
-        }
-        let units = self.units;
-        for index in group {
-            self.visit(&units[index].calls);
-        }
-    }
-}
-
 /// Planned position of every unit, as source indices.
 ///
 /// Units ranked None stay in place; the others refill their slots in rank order, then priority order (source order by
@@ -432,47 +337,6 @@ fn planned_order(
     Ok(order)
 }
 
-/// What limits the slots each unit may take. The first three lists are parallel to the units.
-struct Slotting {
-    /// The first slot below every unmoving unit it must stay below.
-    earliest: Vec<usize>,
-    /// The first unmoving unit it must stay above; it has to land in a slot before it.
-    deadlines: Vec<usize>,
-    /// How many movable units it must stay below have no slot yet.
-    blockers: Vec<usize>,
-    /// Movable units without a slot yet, in source order.
-    waiting: Vec<usize>,
-}
-
-impl Slotting {
-    /// Units that may fill the slot, narrowed to those whose deadline leaves no spare slot, so a rank preference
-    /// cannot strand them. `free` holds this slot and the later ones.
-    fn candidates(&self, slot: usize, free: &[usize]) -> Vec<usize> {
-        let mut candidates: Vec<usize> = self
-            .waiting
-            .iter()
-            .copied()
-            .filter(|&index| self.fits(index, slot))
-            .collect();
-        let mut deadlines: Vec<usize> = self.waiting.iter().map(|&index| self.deadlines[index]).collect();
-        deadlines.sort_unstable();
-        let mut due = 0;
-        for group in deadlines.chunk_by(|first, second| first == second) {
-            let limit = group[0];
-            due += group.len();
-            if due >= free.partition_point(|&other| other < limit) {
-                candidates.retain(|&index| self.deadlines[index] <= limit);
-                break;
-            }
-        }
-        candidates
-    }
-
-    fn fits(&self, index: usize, slot: usize) -> bool {
-        self.blockers[index] == 0 && (self.earliest[index]..self.deadlines[index]).contains(&slot)
-    }
-}
-
 /// For each unit, the later units it must stay above, transitively.
 ///
 /// They share a name one of them binds (read after bind, rebind after read, or bound twice), or a side effect.
@@ -496,4 +360,142 @@ fn conflict(first: &Unit, second: &Unit) -> bool {
         || !first.writes.is_disjoint(&second.writes)
         || !first.reads.is_disjoint(&second.writes)
         || !first.effects.is_disjoint(&second.effects)
+}
+
+/// Place one group's members: inside their class and after it, or in their own slots for Go receivers.
+fn place_members(layout: &FileLayout, group: &MemberGroup, rules: &Rules, origins: &[isize], places: &mut [Place]) {
+    let Some(&first) = group.members.first() else {
+        return;
+    };
+    let order = match member_plan(layout, group, rules) {
+        Ok(plan) => plan.order,
+        Err(PlanError(_)) => (0..group.members.len()).collect(),
+    };
+    let container = layout
+        .declarations
+        .iter()
+        .find(|&&unit| layout.units[unit].kind == Kind::Class && layout.units[unit].contains(&layout.units[first]))
+        .map(|&unit| places[unit].slot);
+    for (slot, planned) in order.into_iter().enumerate() {
+        let origin = origins[group.members[slot]];
+        places[group.members[planned]] = match container {
+            None => Place {
+                slot: origin,
+                offset: origin,
+            },
+            Some(container) => Place {
+                slot: container,
+                offset: container + 1 + slot as isize,
+            },
+        };
+    }
+}
+
+/// Place the constructors that sit below the first method of the type they build: just above it.
+fn place_constructors(layout: &FileLayout, places: &mut [Place]) {
+    let mut first_methods: HashMap<&str, Place> = HashMap::new();
+    for &index in layout.groups.iter().flat_map(|group| &group.members) {
+        let member = &layout.units[index];
+        if member.kind == Kind::Method {
+            let first = first_methods.entry(member.owner).or_insert(places[index]);
+            *first = places[index].min(*first);
+        }
+    }
+    for &index in &layout.declarations {
+        let unit = &layout.units[index];
+        if let Some(first) = first_methods.get(unit.owner)
+            && is_constructor(unit)
+            && *first < places[index]
+        {
+            places[index] = Place {
+                slot: first.slot,
+                offset: first.offset - 1,
+            };
+        }
+    }
+}
+
+fn is_constructor(unit: &Unit) -> bool {
+    unit.kind == Kind::Function && !unit.owner.is_empty()
+}
+
+/// A unit's calls; for a class whose methods move, without the calls its methods make.
+///
+/// Its own calls in source order would follow the methods' old order, so keep only the names its methods don't call
+/// (class attributes, dunder methods); the methods call the rest, in their planned order.
+fn calls_outside_members<'a, 's>(layout: &'a FileLayout<'s>, unit: &'a Unit<'s>) -> Cow<'a, [&'s str]> {
+    if unit.kind != Kind::Class {
+        return Cow::Borrowed(&unit.calls);
+    }
+    let called: HashSet<&str> = layout
+        .groups
+        .iter()
+        .flat_map(|group| &group.members)
+        .map(|&member| &layout.units[member])
+        .filter(|member| unit.contains(member))
+        .flat_map(|member| member.calls.iter().copied())
+        .collect();
+    Cow::Owned(
+        unit.calls
+            .iter()
+            .copied()
+            .filter(|name| !called.contains(name))
+            .collect(),
+    )
+}
+
+/// Priority that orders private helpers depth-first from their callers.
+///
+/// Each helper goes right after the first caller that reaches it, in call order (callers come in the order they will
+/// end up in). Helpers nothing calls keep their order after the rest.
+fn stepdown_priority(layout: &FileLayout, indices: &[usize], ranks: &[Option<Rank>], callers: &[Caller]) -> Vec<usize> {
+    let units = layout.select(indices);
+    let is_helper = |&index: &usize| ranks[index] == Some(Rank::Private) && !units[index].name.is_empty();
+    let helpers: Vec<usize> = (0..units.len()).filter(is_helper).collect();
+    let mut waiting: HashMap<&str, Vec<usize>> = HashMap::new();
+    for &index in &helpers {
+        waiting.entry(&units[index].name).or_default().push(index);
+    }
+    let mut stepdown = Stepdown {
+        units: &units,
+        waiting,
+        position: vec![None; units.len()],
+        placed: 0,
+    };
+    let helper_units: HashSet<usize> = helpers.iter().map(|&index| indices[index]).collect();
+    for caller in callers {
+        if !helper_units.contains(&caller.unit) {
+            stepdown.visit(&caller.calls);
+        }
+    }
+    for index in helpers {
+        stepdown.place(&units[index].name);
+    }
+    let position = stepdown.position.into_iter().enumerate();
+    position.map(|(index, position)| position.unwrap_or(index)).collect()
+}
+
+fn member_rank(member: &Unit, rules: &Rules) -> Option<Rank> {
+    (member.kind != Kind::Fixed).then(|| visibility_rank(member, rules))
+}
+
+fn visibility_rank(unit: &Unit, rules: &Rules) -> Rank {
+    if unit.private && rules.contains(&Rule::Visibility) {
+        Rank::Private
+    } else {
+        Rank::Public
+    }
+}
+
+fn declaration_rank(unit: &Unit, rules: &Rules, below_later: bool) -> Option<Rank> {
+    match unit.kind {
+        Kind::Import | Kind::Fixed => None,
+        // An exported JS value or public Rust constant: it only moves to get above a private function or test module.
+        Kind::Const => (below_later && rules.contains(&Rule::Visibility)).then_some(Rank::Public),
+        Kind::Setup => (rules.contains(&Rule::Setup) && (unit.anchors_bottom || below_later)).then_some(Rank::Bottom),
+        Kind::Tests => rules.contains(&Rule::Setup).then_some(Rank::Bottom),
+        Kind::Class if rules.contains(&Rule::Kind) => Some(Rank::Type),
+        Kind::Class => Some(Rank::Public),
+        _ => Some(visibility_rank(unit, rules)),
+    }
 }

@@ -80,32 +80,6 @@ impl ConfigResolver {
     }
 }
 
-/// Walk up to the git root; conga.toml wins over pyproject.toml in the same directory.
-fn discover(directory: &Path) -> Result<Config, ConfigError> {
-    for candidate in directory.ancestors() {
-        if let Some(config) = load(candidate)? {
-            return Ok(config);
-        }
-        if candidate.join(".git").exists() {
-            break;
-        }
-    }
-    Ok(Config::default())
-}
-
-fn load(directory: &Path) -> Result<Option<Config>, ConfigError> {
-    let file = ConfigFile(directory.join(CONFIG_FILE));
-    if let Some(table) = file.read()? {
-        return file.parse(&table).map(Some);
-    }
-    let file = ConfigFile(directory.join(PYPROJECT_FILE));
-    let table = file.read()?.unwrap_or_default();
-    let section = table.get("tool").and_then(|tool| tool.get("conga"));
-    section
-        .map(|section| file.parse(file.table(section, "configuration")?))
-        .transpose()
-}
-
 struct ConfigFile(PathBuf);
 
 impl ConfigFile {
@@ -147,46 +121,18 @@ impl ConfigFile {
         Ok(config)
     }
 
-    fn language_rules(&self, value: &Value, language: &str) -> Result<Rules, ConfigError> {
-        let table = self.table(value, language)?;
-        self.refuse_unknown_keys(table, &["rules"], &format!("[{language}]"))?;
-        match table.get("rules") {
-            Some(rules) => self.rules(rules, language),
-            None => Ok(Rules::from(RULES)),
-        }
-    }
-
-    fn parse_override(&self, item: &Value) -> Result<Override, ConfigError> {
-        let table = self.table(item, "override")?;
-        self.refuse_unknown_keys(table, &["paths", "rules"], "[[override]]")?;
-        let paths = match table.get("paths") {
-            Some(paths) => self.strings(paths, "override paths")?,
-            None => Vec::new(),
-        };
-        if paths.is_empty() {
-            return self.fail("override needs a non-empty 'paths' list");
-        }
-        let Some(rules) = table.get("rules") else {
-            return self.fail("override needs a 'rules' list");
-        };
-        Ok(Override {
-            paths,
-            rules: self.rules(rules, "override")?,
-        })
-    }
-
-    fn refuse_unknown_keys(&self, table: &Table, known: &[&str], place: &str) -> Result<(), ConfigError> {
-        match table.keys().filter(|key| !known.contains(&key.as_str())).min() {
-            Some(key) => self.fail(format!("unknown key '{key}' in {place}")),
-            None => Ok(()),
-        }
-    }
-
     fn table<'v>(&self, value: &'v Value, place: &str) -> Result<&'v Table, ConfigError> {
         match value.as_table() {
             Some(table) => Ok(table),
             None => self.fail(format!("{place} must be a table")),
         }
+    }
+
+    fn fail<T>(&self, problem: impl Into<String>) -> Result<T, ConfigError> {
+        Err(ConfigError {
+            path: self.0.clone(),
+            problem: problem.into(),
+        })
     }
 
     fn rules(&self, value: &Value, place: &str) -> Result<Rules, ConfigError> {
@@ -218,10 +164,64 @@ impl ConfigFile {
         }
     }
 
-    fn fail<T>(&self, problem: impl Into<String>) -> Result<T, ConfigError> {
-        Err(ConfigError {
-            path: self.0.clone(),
-            problem: problem.into(),
+    fn language_rules(&self, value: &Value, language: &str) -> Result<Rules, ConfigError> {
+        let table = self.table(value, language)?;
+        self.refuse_unknown_keys(table, &["rules"], &format!("[{language}]"))?;
+        match table.get("rules") {
+            Some(rules) => self.rules(rules, language),
+            None => Ok(Rules::from(RULES)),
+        }
+    }
+
+    fn refuse_unknown_keys(&self, table: &Table, known: &[&str], place: &str) -> Result<(), ConfigError> {
+        match table.keys().filter(|key| !known.contains(&key.as_str())).min() {
+            Some(key) => self.fail(format!("unknown key '{key}' in {place}")),
+            None => Ok(()),
+        }
+    }
+
+    fn parse_override(&self, item: &Value) -> Result<Override, ConfigError> {
+        let table = self.table(item, "override")?;
+        self.refuse_unknown_keys(table, &["paths", "rules"], "[[override]]")?;
+        let paths = match table.get("paths") {
+            Some(paths) => self.strings(paths, "override paths")?,
+            None => Vec::new(),
+        };
+        if paths.is_empty() {
+            return self.fail("override needs a non-empty 'paths' list");
+        }
+        let Some(rules) = table.get("rules") else {
+            return self.fail("override needs a 'rules' list");
+        };
+        Ok(Override {
+            paths,
+            rules: self.rules(rules, "override")?,
         })
     }
+}
+
+/// Walk up to the git root; conga.toml wins over pyproject.toml in the same directory.
+fn discover(directory: &Path) -> Result<Config, ConfigError> {
+    for candidate in directory.ancestors() {
+        if let Some(config) = load(candidate)? {
+            return Ok(config);
+        }
+        if candidate.join(".git").exists() {
+            break;
+        }
+    }
+    Ok(Config::default())
+}
+
+fn load(directory: &Path) -> Result<Option<Config>, ConfigError> {
+    let file = ConfigFile(directory.join(CONFIG_FILE));
+    if let Some(table) = file.read()? {
+        return file.parse(&table).map(Some);
+    }
+    let file = ConfigFile(directory.join(PYPROJECT_FILE));
+    let table = file.read()?.unwrap_or_default();
+    let section = table.get("tool").and_then(|tool| tool.get("conga"));
+    section
+        .map(|section| file.parse(file.table(section, "configuration")?))
+        .transpose()
 }

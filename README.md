@@ -2,7 +2,7 @@
 
 **Puts your declarations in line:** public before private, callers above their helpers.
 
-Works on Python, Go, JavaScript and TypeScript. It checks, and it fixes.
+Works on Python, Go, JavaScript, TypeScript and Rust. It checks, and it fixes.
 
 ```diff
 -def _load(path):

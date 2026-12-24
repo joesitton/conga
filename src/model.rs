@@ -54,6 +54,8 @@ pub enum Kind {
     Function,
     Setup,
     Method,
+    /// An inline Rust test module, which belongs at the very bottom.
+    Tests,
     /// A statement that stays where it is (class attributes, dunder methods, JS load-time code).
     Fixed,
 }

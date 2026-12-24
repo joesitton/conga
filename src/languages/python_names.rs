@@ -31,37 +31,6 @@ const ACCESSOR_DECORATORS: [&str; 3] = ["setter", "getter", "deleter"];
 /// Calls that read or write the module namespace by string, which name tracking cannot follow.
 const DYNAMIC_CALLS: [&str; 4] = ["globals", "vars", "exec", "eval"];
 
-pub fn statement_names<'s>(node: Node<'s, '_>) -> Names<'s> {
-    let mut walker = Walker::default();
-    walker.statement(node);
-    let mut names = walker.names;
-    if walker.calls {
-        names.effects.extend(&names.reads);
-        names.effects.insert(CALL_EFFECT);
-    }
-    names.writes.extend(walker.mutations);
-    names
-}
-
-pub fn dynamic_reason<'a, 's: 'a>(all_names: impl Iterator<Item = &'a Names<'s>>) -> Option<String> {
-    for names in all_names {
-        if names.star_import {
-            return Some("the module uses `from ... import *`".to_owned());
-        }
-        if let Some(call) = names.dynamic.first() {
-            return Some(format!("the module calls {call}() at import time"));
-        }
-    }
-    None
-}
-
-pub fn is_import(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        "import_statement" | "import_from_statement" | "future_import_statement"
-    )
-}
-
 #[derive(Default)]
 struct Walker<'s> {
     names: Names<'s>,
@@ -250,6 +219,37 @@ impl<'s> Walker<'s> {
             }
         }
     }
+}
+
+pub fn statement_names<'s>(node: Node<'s, '_>) -> Names<'s> {
+    let mut walker = Walker::default();
+    walker.statement(node);
+    let mut names = walker.names;
+    if walker.calls {
+        names.effects.extend(&names.reads);
+        names.effects.insert(CALL_EFFECT);
+    }
+    names.writes.extend(walker.mutations);
+    names
+}
+
+pub fn dynamic_reason<'a, 's: 'a>(all_names: impl Iterator<Item = &'a Names<'s>>) -> Option<String> {
+    for names in all_names {
+        if names.star_import {
+            return Some("the module uses `from ... import *`".to_owned());
+        }
+        if let Some(call) = names.dynamic.first() {
+            return Some(format!("the module calls {call}() at import time"));
+        }
+    }
+    None
+}
+
+pub fn is_import(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "import_statement" | "import_from_statement" | "future_import_statement"
+    )
 }
 
 fn add_targets<'s>(names: &mut NameSet<'s>, node: Option<Node<'s, '_>>) {

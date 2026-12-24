@@ -113,32 +113,6 @@ fn items<'s, 't>(siblings: &[Node<'s, 't>]) -> Vec<Item<'s, 't>> {
     items
 }
 
-/// The siblings without the leading directives and comments that apply to the whole file, which stay at the top.
-fn below_file_header<'a, 's, 't>(siblings: &'a [Node<'s, 't>]) -> &'a [Node<'s, 't>] {
-    let mut below = 0;
-    for (index, &node) in siblings.iter().enumerate() {
-        if is_directive(node) || (node.kind() == "comment" && FILE_COMMENT.is_match(node.text())) {
-            below = index + 1;
-        } else if is_item(node) {
-            break;
-        }
-    }
-    &siblings[below..]
-}
-
-/// Whether a leading statement is a directive such as `'use strict'`.
-fn is_directive(node: Node) -> bool {
-    node.kind() == "expression_statement"
-        && node
-            .named_children()
-            .first()
-            .is_some_and(|child| child.kind() == "string")
-}
-
-fn is_item(node: Node) -> bool {
-    !is_semicolon(node) && !matches!(node.kind(), "comment" | "hash_bang_line" | "{" | "}")
-}
-
 fn single_items<'s, 't>(siblings: &[Node<'s, 't>]) -> Vec<Item<'s, 't>> {
     let mut items = Vec::new();
     // Where the decorators above a TypeScript class member start; they are its siblings.
@@ -166,6 +140,10 @@ fn single_items<'s, 't>(siblings: &[Node<'s, 't>]) -> Vec<Item<'s, 't>> {
     items
 }
 
+fn is_item(node: Node) -> bool {
+    !is_semicolon(node) && !matches!(node.kind(), "comment" | "hash_bang_line" | "{" | "}")
+}
+
 /// End of a statement, with the semicolon and comment that follow it on its last line.
 fn end(siblings: &[Node], index: usize) -> usize {
     let mut tail = siblings[index].children();
@@ -182,6 +160,28 @@ fn end(siblings: &[Node], index: usize) -> usize {
     span_end(siblings, index)
 }
 
+/// The siblings without the leading directives and comments that apply to the whole file, which stay at the top.
+fn below_file_header<'a, 's, 't>(siblings: &'a [Node<'s, 't>]) -> &'a [Node<'s, 't>] {
+    let mut below = 0;
+    for (index, &node) in siblings.iter().enumerate() {
+        if is_directive(node) || (node.kind() == "comment" && FILE_COMMENT.is_match(node.text())) {
+            below = index + 1;
+        } else if is_item(node) {
+            break;
+        }
+    }
+    &siblings[below..]
+}
+
+/// Whether a leading statement is a directive such as `'use strict'`.
+fn is_directive(node: Node) -> bool {
+    node.kind() == "expression_statement"
+        && node
+            .named_children()
+            .first()
+            .is_some_and(|child| child.kind() == "string")
+}
+
 /// Whether a node belongs with the one above it: an overload's next signature, or the other accessor.
 fn continues(previous: Node, node: Node) -> bool {
     let (first, second) = (declared(previous), declared(node));
@@ -195,12 +195,6 @@ fn continues(previous: Node, node: Node) -> bool {
         && name == second.field_text("name")
 }
 
-fn is_accessor(node: Node) -> bool {
-    node.children()
-        .iter()
-        .any(|child| matches!(child.kind(), "get" | "set"))
-}
-
 /// What an export statement declares, or the node itself.
 fn declared<'s, 't>(node: Node<'s, 't>) -> Node<'s, 't> {
     if node.kind() != "export_statement" {
@@ -209,6 +203,12 @@ fn declared<'s, 't>(node: Node<'s, 't>) -> Node<'s, 't> {
     node.field("declaration")
         .or_else(|| node.field("value"))
         .unwrap_or(node)
+}
+
+fn is_accessor(node: Node) -> bool {
+    node.children()
+        .iter()
+        .any(|child| matches!(child.kind(), "get" | "set"))
 }
 
 /// Names exported apart from their declaration: `export { a }`, `export default a` and `export = a`.

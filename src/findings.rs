@@ -94,10 +94,15 @@ fn declaration_findings(layout: &FileLayout, rules: &Rules) -> Vec<Finding> {
         });
     }
     if let Some((units, anchor)) = late.after_setup.found(&declarations) {
+        let subject = if anchor.kind == Kind::Tests {
+            format!("test module {}", anchor.name)
+        } else {
+            "setup code".to_owned()
+        };
         findings.push(Finding {
             line: anchor.line,
             message: format!(
-                "setup code precedes {} ({}); move it to the end of the file",
+                "{subject} precedes {} ({}); move it to the end of the file",
                 count(units, "definition"),
                 lines(units),
             ),
@@ -136,7 +141,7 @@ fn late_declarations<'a, 's>(declarations: &[&'a Unit<'s>], plan: &Plan, rules: 
         let Some(rank) = plan.ranks[index] else {
             continue;
         };
-        if unit.kind == Kind::Setup {
+        if matches!(unit.kind, Kind::Setup | Kind::Tests) {
             continue;
         }
         let below = |offends: &dyn Fn(usize) -> bool| first_moved_above(index, &position, offends);

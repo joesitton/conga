@@ -4,7 +4,7 @@
 | --- | --- |
 | `kind` | Types before functions. In Go, also `type` → `const` → `var` → `func`; that part is fix-only because golangci-lint's `decorder` reports it. |
 | `visibility` | Public definitions and methods before private helpers. |
-| `setup` | Python module-level setup after private helpers, and Go `init`, move to the end of the file. |
+| `setup` | Python module-level setup after private helpers, Go `init`, and inline Rust `#[cfg(test)]` modules move to the end of the file. |
 | `constructor` | Go constructors move above the first method of the type they build. Fix-only, because golangci-lint's `funcorder` reports it; a constructor is an exported function named `new…` or `must…` (any case, longer than the prefix) whose first result is a non-generic type declared in the same file, or a pointer to one, as `funcorder` v0.6.0 defines it. |
 | `stepdown` | Private helpers (and private methods within a class or receiver type) follow call order: each sits right after the first caller that reaches it, depth-first, so the file reads top-down. Callers are visited in the order the other rules leave them, and a Python definition's decorators count as part of it; helpers nothing calls keep their order at the end. Needs `visibility`. |
 
@@ -22,6 +22,25 @@ All rules are on by default. Import-time dependencies win over `stepdown`.
 - A file that exports nothing (an entry file, a script, a test) only gets
   `stepdown`, among its functions, and `kind`.
 - Overloads, and a getter with its setter, move as one.
+
+## Rust
+
+- `pub`, `pub(crate)`, `pub(super)` and `pub(in ...)` items are public, and so
+  are `main` and test functions. `pub(self)` is private.
+- `kind` moves structs, enums, unions, traits, type aliases and `impl` blocks
+  above functions, and keeps their order among themselves.
+- Methods are ordered within each `impl` block that has no trait. Trait
+  definitions, trait `impl` blocks, fields, variants and the contents of inline
+  modules are left alone.
+- `use`, `extern`, `mod`, macros, constants and statics stay in place. A public
+  constant or static moves only to get above a private function or the test
+  module.
+- Attributes and comments move with their item. `//!`, `#![...]` and a comment
+  set apart at the top stay there.
+- A file with nothing public only gets `stepdown`, among its functions, `kind`
+  and `setup`.
+- Clippy's optional `arbitrary_source_item_ordering` wants alphabetical order, so
+  it conflicts with `stepdown`.
 
 # Safe reordering
 
@@ -70,6 +89,15 @@ Go declarations carry no ordering constraints: package variables initialize by
 dependency, and `init` functions and same-kind declarations keep their relative
 order.
 
+Rust items work in any order, except that a `macro_rules!` macro only exists
+below its definition:
+
+- An item stays below the macros it uses, directly or through another macro.
+- Any other top-level macro call, or a `#[macro_use]` module, may define macros
+  conga can't see. An item that uses a macro doesn't cross it.
+- Moving code changes what `line!()` returns.
+- A file with a syntax error is reported but not fixed.
+
 Calls are matched by name, so two things with the same name can put a helper
 below the wrong caller. Private helpers that share a name, such as overloads,
 move together.
@@ -96,6 +124,9 @@ rules = ["kind", "visibility", "setup", "constructor", "stepdown"]
 [javascript] # TypeScript too
 rules = ["kind", "visibility", "stepdown"]
 
+[rust]
+rules = ["kind", "visibility", "setup", "stepdown"]
+
 # The last matching override replaces the language rules for its paths.
 [[override]]
 paths = ["tests/**", "**/*_test.go"]
@@ -113,7 +144,8 @@ Unknown keys, unknown or repeated rules, and invalid TOML stop conga with exit
 code 2. Generated Go files and `.git`, `.venv`, `__pycache__`, `node_modules`,
 `pb` and `vendor` directories are always skipped. So are JavaScript files that
 sit beside a TypeScript file of the same name (bundles), or that use CommonJS
-exports and have no top-level `import` or `export`.
+exports and have no top-level `import` or `export`. So are Rust files marked
+`@generated` or written by bindgen, and Cargo's `target` directory.
 
 # Trying a fix on a real project
 

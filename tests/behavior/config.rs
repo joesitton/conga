@@ -151,7 +151,7 @@ fn invalid_config_is_rejected() {
             "rule 'setup' is listed twice",
         ),
         ("colour = \"blue\"\n", "unknown key 'colour'"),
-        ("[rust]\nrules = []\n", "unknown key 'rust'"),
+        ("[ruby]\nrules = []\n", "unknown key 'ruby'"),
         (
             "[[override]]\nrules = [\"setup\"]\n",
             "override needs a non-empty 'paths' list",

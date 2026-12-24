@@ -36,11 +36,6 @@ pub fn extract_go(source: &str) -> FileLayout<'_> {
     layout
 }
 
-pub fn is_generated_go(source: &str) -> bool {
-    let head = String::from_utf8_lossy(&source.as_bytes()[..source.len().min(2048)]);
-    head.contains("Code generated") || head.contains("DO NOT EDIT")
-}
-
 /// Every name a type declaration declares, including grouped `type ( ... )` specs and aliases.
 fn type_names<'s>(node: Node<'s, '_>) -> Vec<&'s str> {
     node.children()

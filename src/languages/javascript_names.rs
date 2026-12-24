@@ -7,98 +7,6 @@ use crate::languages::import_names::{CALL_EFFECT, Names};
 use crate::languages::syntax::{Node, unique};
 use crate::model::NameSet;
 
-/// Names for one top-level statement.
-pub fn load_names<'s>(node: Node<'s, '_>) -> Names<'s> {
-    let mut walker = Walker::default();
-    walker.walk(node);
-    let mut names = walker.names;
-    // Using a value may call what it was built from: `const actions = { load }`, an alias, a base class.
-    let deferred = &names.deferred | &names.reads;
-    if walker.decorated {
-        // A decorator may call what it decorates, or instantiate the class.
-        names.reads.extend(&names.deferred);
-    }
-    if walker.calls {
-        names.effects.extend(&names.reads);
-        names.effects.insert(CALL_EFFECT);
-    }
-    names.deferred = deferred;
-    names
-}
-
-/// Decorators of a class member and of its parameters; all run when the class is defined.
-pub fn decorators<'s, 't>(member: Node<'s, 't>) -> Vec<Node<'s, 't>> {
-    let parameters = member.field("parameters").map(Node::named_children).unwrap_or_default();
-    std::iter::once(member)
-        .chain(parameters)
-        .flat_map(Node::named_children)
-        .filter(|child| child.kind() == "decorator")
-        .collect()
-}
-
-/// Names a `const`, `let` or `var` statement binds.
-pub fn value_names<'s>(declaration: Node<'s, '_>) -> NameSet<'s> {
-    let mut names = NameSet::new();
-    for child in declaration.named_children() {
-        if child.kind() == "variable_declarator" {
-            add_binding_names(&mut names, child.field("name"));
-        }
-    }
-    names
-}
-
-/// Whether a file uses the `exports` or `module.exports` of CommonJS, not a variable of its own with that name.
-pub fn uses_commonjs_exports(root: Node) -> bool {
-    let undeclared = |name| root.descendants(move |node| runs(node) && !declares(node, name));
-    undeclared("exports").any(|node| is_identifier(node) && node.text() == "exports")
-        || undeclared("module").any(|node| node.kind() == "member_expression" && node.text() == "module.exports")
-}
-
-/// Names a declaration refers to in order of first appearance, with its own members (`this.x`, `a.#x`).
-pub fn references<'s>(node: Node<'s, '_>) -> Vec<&'s str> {
-    unique(node.descendants(runs).filter_map(|node| {
-        if is_identifier(node) {
-            return Some(node.text());
-        }
-        if node.kind() != "member_expression" {
-            return None;
-        }
-        let is_own = node.field("object").is_some_and(|owner| owner.kind() == "this");
-        node.field("property")
-            .filter(|member| is_own || member.kind() == "private_property_identifier")
-            .map(Node::text)
-    }))
-}
-
-pub fn is_type_declaration(node: Node) -> bool {
-    matches!(node.kind(), "type_alias_declaration" | "interface_declaration")
-}
-
-pub fn is_class(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        "class_declaration" | "abstract_class_declaration" | "class"
-    )
-}
-
-pub fn is_function_value(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        "arrow_function" | "function_expression" | "generator_function"
-    )
-}
-
-pub fn is_function_declaration(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        "function_declaration" | "generator_function_declaration" | "function_signature"
-    )
-}
-
-pub fn is_value_declaration(node: Node) -> bool {
-    matches!(node.kind(), "lexical_declaration" | "variable_declaration")
-}
-
 struct Pending<'s, 't> {
     node: Node<'s, 't>,
     /// Code handed to a call, which may run its functions.
@@ -238,6 +146,98 @@ impl<'s, 't> Walker<'s, 't> {
     }
 }
 
+/// Names for one top-level statement.
+pub fn load_names<'s>(node: Node<'s, '_>) -> Names<'s> {
+    let mut walker = Walker::default();
+    walker.walk(node);
+    let mut names = walker.names;
+    // Using a value may call what it was built from: `const actions = { load }`, an alias, a base class.
+    let deferred = &names.deferred | &names.reads;
+    if walker.decorated {
+        // A decorator may call what it decorates, or instantiate the class.
+        names.reads.extend(&names.deferred);
+    }
+    if walker.calls {
+        names.effects.extend(&names.reads);
+        names.effects.insert(CALL_EFFECT);
+    }
+    names.deferred = deferred;
+    names
+}
+
+/// Decorators of a class member and of its parameters; all run when the class is defined.
+pub fn decorators<'s, 't>(member: Node<'s, 't>) -> Vec<Node<'s, 't>> {
+    let parameters = member.field("parameters").map(Node::named_children).unwrap_or_default();
+    std::iter::once(member)
+        .chain(parameters)
+        .flat_map(Node::named_children)
+        .filter(|child| child.kind() == "decorator")
+        .collect()
+}
+
+/// Names a `const`, `let` or `var` statement binds.
+pub fn value_names<'s>(declaration: Node<'s, '_>) -> NameSet<'s> {
+    let mut names = NameSet::new();
+    for child in declaration.named_children() {
+        if child.kind() == "variable_declarator" {
+            add_binding_names(&mut names, child.field("name"));
+        }
+    }
+    names
+}
+
+/// Whether a file uses the `exports` or `module.exports` of CommonJS, not a variable of its own with that name.
+pub fn uses_commonjs_exports(root: Node) -> bool {
+    let undeclared = |name| root.descendants(move |node| runs(node) && !declares(node, name));
+    undeclared("exports").any(|node| is_identifier(node) && node.text() == "exports")
+        || undeclared("module").any(|node| node.kind() == "member_expression" && node.text() == "module.exports")
+}
+
+/// Names a declaration refers to in order of first appearance, with its own members (`this.x`, `a.#x`).
+pub fn references<'s>(node: Node<'s, '_>) -> Vec<&'s str> {
+    unique(node.descendants(runs).filter_map(|node| {
+        if is_identifier(node) {
+            return Some(node.text());
+        }
+        if node.kind() != "member_expression" {
+            return None;
+        }
+        let is_own = node.field("object").is_some_and(|owner| owner.kind() == "this");
+        node.field("property")
+            .filter(|member| is_own || member.kind() == "private_property_identifier")
+            .map(Node::text)
+    }))
+}
+
+pub fn is_type_declaration(node: Node) -> bool {
+    matches!(node.kind(), "type_alias_declaration" | "interface_declaration")
+}
+
+pub fn is_class(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "class_declaration" | "abstract_class_declaration" | "class"
+    )
+}
+
+pub fn is_function_value(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "arrow_function" | "function_expression" | "generator_function"
+    )
+}
+
+pub fn is_function_declaration(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "function_declaration" | "generator_function_declaration" | "function_signature"
+    )
+}
+
+pub fn is_value_declaration(node: Node) -> bool {
+    matches!(node.kind(), "lexical_declaration" | "variable_declaration")
+}
+
 /// Whether syntax names anything at run time. An export list exposes live bindings, so it reads nothing.
 fn runs(node: Node) -> bool {
     !is_type_declaration(node)
@@ -259,30 +259,6 @@ fn is_identifier(node: Node) -> bool {
 
 fn is_function(node: Node) -> bool {
     is_function_value(node) || is_function_declaration(node) || node.kind() == "method_definition"
-}
-
-/// Whether a function takes a name as a parameter, or a block declares it directly.
-///
-/// A top-level `var` is left out: in Node, `var exports` there is the CommonJS variable itself.
-fn declares(scope: Node, name: &str) -> bool {
-    let mut names = NameSet::new();
-    if is_function(scope) {
-        add_binding_names(&mut names, scope.field("parameter"));
-        for parameter in scope.field("parameters").map(Node::named_children).unwrap_or_default() {
-            add_binding_names(&mut names, Some(parameter));
-        }
-    } else if matches!(scope.kind(), "program" | "statement_block") {
-        for statement in scope.named_children() {
-            if is_value_declaration(statement) {
-                if scope.kind() != "program" || statement.kind() != "variable_declaration" {
-                    names.extend(value_names(statement));
-                }
-            } else if is_function_declaration(statement) || is_class(statement) {
-                add_binding_names(&mut names, statement.field("name"));
-            }
-        }
-    }
-    names.contains(name)
 }
 
 /// Add the names a declaration or assignment target binds, or whose object it changes in place (`x.a = v`).
@@ -307,4 +283,28 @@ fn add_binding_names<'s>(names: &mut NameSet<'s>, target: Option<Node<'s, '_>>) 
         }
         _ => {}
     }
+}
+
+/// Whether a function takes a name as a parameter, or a block declares it directly.
+///
+/// A top-level `var` is left out: in Node, `var exports` there is the CommonJS variable itself.
+fn declares(scope: Node, name: &str) -> bool {
+    let mut names = NameSet::new();
+    if is_function(scope) {
+        add_binding_names(&mut names, scope.field("parameter"));
+        for parameter in scope.field("parameters").map(Node::named_children).unwrap_or_default() {
+            add_binding_names(&mut names, Some(parameter));
+        }
+    } else if matches!(scope.kind(), "program" | "statement_block") {
+        for statement in scope.named_children() {
+            if is_value_declaration(statement) {
+                if scope.kind() != "program" || statement.kind() != "variable_declaration" {
+                    names.extend(value_names(statement));
+                }
+            } else if is_function_declaration(statement) || is_class(statement) {
+                add_binding_names(&mut names, statement.field("name"));
+            }
+        }
+    }
+    names.contains(name)
 }

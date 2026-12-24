@@ -5,6 +5,7 @@ mod import_safety;
 mod javascript;
 mod layout;
 mod planner;
+mod rust;
 mod stepdown;
 mod support;
 mod try_project;
