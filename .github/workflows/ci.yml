@@ -32,6 +32,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # The macOS machines have Go, but not on the PATH.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.16.0
@@ -43,3 +49,24 @@ jobs:
 
       - run: make lint
       - run: make test
+
+  # A broken release workflow would otherwise only show on main.
+  workflows:
+    name: Workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+
+      # Release Please ignores keys it does not know, such as a misspelled one.
+      # The schema version is the one that the action in release.yml uses.
+      - name: Check the Release Please config
+        run: >-
+          pipx run check-jsonschema==0.39.0
+          --schemafile https://raw.githubusercontent.com/googleapis/release-please/v17.13.1/schemas/config.json
+          release-please-config.json
