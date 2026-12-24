@@ -185,6 +185,10 @@ fn cli_stops_on_a_directory_it_cannot_read() {
     let directory = tempfile::tempdir().unwrap();
     let present = directory.path().join("sample.go");
     fs::write(&present, GO_DISORDER).unwrap();
+    // An error in the search is reported before one in a file, even when the file comes first.
+    let unreadable = directory.path().join("a.go");
+    fs::write(&unreadable, GO_DISORDER).unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
     let locked = directory.path().join("sub/locked");
     fs::create_dir_all(&locked).unwrap();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
@@ -202,6 +206,24 @@ fn cli_stops_on_a_directory_it_cannot_read() {
     assert_eq!(run.code, Some(2));
     assert!(run.err.contains("sub/locked: Permission denied"), "{}", run.err);
     assert_eq!(fs::read_to_string(&present).unwrap(), GO_DISORDER);
+}
+
+#[test]
+fn cli_skips_a_vendor_directory_even_when_it_is_named() {
+    let directory = tempfile::tempdir().unwrap();
+    let vendor = directory.path().join("vendor");
+    fs::create_dir(&vendor).unwrap();
+    fs::write(vendor.join("v.go"), GO_DISORDER).unwrap();
+
+    let readable = conga(&[], &vendor);
+    fs::set_permissions(&vendor, fs::Permissions::from_mode(0o000)).unwrap();
+    let locked = conga(&[], &vendor);
+
+    // The temporary directory can only be removed when it is readable again.
+    fs::set_permissions(&vendor, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(readable.code, Some(0), "{}", readable.out);
+    // Nothing in it would be checked, so not being able to read it is no error.
+    assert_eq!(locked.code, Some(0), "{}", locked.err);
 }
 
 #[test]

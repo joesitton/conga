@@ -1,6 +1,7 @@
 //! Find the source files to check, with the language and rules that apply to each.
 
 use std::error::Error;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -18,29 +19,92 @@ pub struct Target {
     pub rules: Rules,
 }
 
-/// Source files under paths with the rules their nearest configuration assigns; excluded files are dropped.
-pub fn targets(paths: &[PathBuf]) -> Result<Vec<Target>, Box<dyn Error>> {
+/// A search that hands over each file as soon as it is found, so checking can start before the search ends.
+struct Search<'a> {
+    configs: ConfigResolver,
+    found: &'a mut dyn FnMut(Target),
+}
+
+impl Search<'_> {
+    /// Search a path the user named.
+    fn named(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
+        let root: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
+        if root.components().any(|part| is_skipped(part.as_os_str())) {
+            return Ok(());
+        }
+        let resolved = in_file(path, path.canonicalize())?;
+        if root.is_file() {
+            self.file(root, &resolved)
+        } else {
+            self.directory(&root, &resolved, &ignored_under(&resolved))
+        }
+    }
+
+    /// Hand over a source file with the rules its nearest configuration assigns, unless that excludes it.
+    fn file(&mut self, path: PathBuf, resolved: &Path) -> Result<(), Box<dyn Error>> {
+        let Some(language) = language_of(&path) else {
+            return Ok(());
+        };
+        let directory = resolved.parent().unwrap_or(Path::new("/"));
+        let config = self.configs.config_for(directory)?;
+        if let Some(rules) = config.rules_for(resolved, language.name) {
+            (self.found)(Target { path, language, rules });
+        }
+        Ok(())
+    }
+
+    /// Search a directory for files that git does not ignore; symlinks to directories are not followed.
+    ///
+    /// `resolved` is the directory's absolute path, and `ignored` is what git ignores in its repository. Entries are
+    /// taken by name, which gives the files the same order as sorting their paths.
+    fn directory(&mut self, directory: &Path, resolved: &Path, ignored: &Ignored) -> Result<(), Box<dyn Error>> {
+        let is_current = directory.as_os_str().is_empty();
+        let listed = if is_current { Path::new(".") } else { directory };
+        let entries: io::Result<Vec<fs::DirEntry>> = in_file(listed, fs::read_dir(listed))?.collect();
+        let mut entries = in_file(listed, entries)?;
+        entries.sort_by_cached_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name();
+            let path = directory.join(&name);
+            let file_type = in_file(&path, entry.file_type())?;
+            let is_candidate = if file_type.is_dir() {
+                !is_skipped(&name)
+            } else {
+                language_of(&path).is_some()
+            };
+            let resolved = resolved.join(&name);
+            if !is_candidate || ignored.contains(&resolved) {
+                continue;
+            }
+            if file_type.is_dir() {
+                if is_repository(&resolved) {
+                    // A repository inside another one, such as a submodule, has its own rules.
+                    self.directory(&path, &resolved, &ignored_under(&resolved))?;
+                } else {
+                    self.directory(&path, &resolved, ignored)?;
+                }
+            } else if file_type.is_file() {
+                self.file(path, &resolved)?;
+            } else if path.is_file() {
+                // A symlink, whose configuration is the one nearest to the file it leads to.
+                let resolved = in_file(&path, path.canonicalize())?;
+                self.file(path, &resolved)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Hand over the source files under paths, in order; excluded files are left out.
+pub fn find_targets(paths: &[PathBuf], found: &mut dyn FnMut(Target)) -> Result<(), Box<dyn Error>> {
     for path in paths {
         in_file(path, fs::metadata(path))?;
     }
-    let mut files = Vec::new();
-    for path in paths {
-        files.extend(source_files(path)?);
-    }
-    let mut resolver = ConfigResolver::default();
-    let mut targets = Vec::new();
-    for path in files {
-        let Some(language) = language_of(&path) else {
-            continue;
-        };
-        let resolved = in_file(&path, path.canonicalize())?;
-        let directory = resolved.parent().unwrap_or(Path::new("/"));
-        let config = resolver.config_for(directory)?;
-        if let Some(rules) = in_file(&path, config.rules_for(&path, language.name))? {
-            targets.push(Target { path, language, rules });
-        }
-    }
-    Ok(targets)
+    let mut search = Search {
+        configs: ConfigResolver::default(),
+        found,
+    };
+    paths.iter().try_for_each(|path| search.named(path))
 }
 
 /// Name the file an operation failed on.
@@ -48,50 +112,6 @@ pub fn in_file<T>(path: &Path, result: io::Result<T>) -> Result<T, String> {
     result.map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// The path itself when it is a file, or the files under it in sorted order.
-fn source_files(path: &Path) -> Result<Vec<PathBuf>, String> {
-    let root: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
-    let mut files = Vec::new();
-    if root.is_file() {
-        files.push(root);
-    } else {
-        let resolved = in_file(path, path.canonicalize())?;
-        collect_files(&root, &resolved, &ignored_under(&resolved), &mut files)?;
-        files.sort();
-    }
-    files.retain(|file| {
-        let skipped = |part: Component| SKIPPED_PARTS.iter().any(|name| part.as_os_str() == *name);
-        language_of(file).is_some() && !file.components().any(skipped)
-    });
-    Ok(files)
-}
-
-/// Add every file under a directory that git does not ignore; symlinks to directories are not followed.
-///
-/// `resolved` is the directory's absolute path, and `ignored` is what git ignores in its repository.
-fn collect_files(directory: &Path, resolved: &Path, ignored: &Ignored, files: &mut Vec<PathBuf>) -> Result<(), String> {
-    let is_current = directory.as_os_str().is_empty();
-    let listed = if is_current { Path::new(".") } else { directory };
-    for entry in in_file(listed, fs::read_dir(listed))? {
-        let entry = in_file(listed, entry)?;
-        let name = entry.file_name();
-        let (path, resolved) = (directory.join(&name), resolved.join(&name));
-        if ignored.contains(&resolved) {
-            continue;
-        }
-        if in_file(&path, entry.file_type())?.is_dir() {
-            if SKIPPED_PARTS.iter().any(|skipped| name == *skipped) {
-                continue;
-            }
-            if is_repository(&resolved) {
-                // A repository inside another one, such as a submodule, has its own rules.
-                collect_files(&path, &resolved, &ignored_under(&resolved), files)?;
-            } else {
-                collect_files(&path, &resolved, ignored, files)?;
-            }
-        } else if path.is_file() {
-            files.push(path);
-        }
-    }
-    Ok(())
+fn is_skipped(name: &OsStr) -> bool {
+    SKIPPED_PARTS.iter().any(|skipped| name == *skipped)
 }

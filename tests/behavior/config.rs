@@ -1,6 +1,7 @@
 //! Configuration: discovery, rule selection, overrides, globs and validation.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use tempfile::TempDir;
@@ -56,6 +57,16 @@ fn nearest_config_wins() {
     ]);
 
     assert_eq!(conga(&[], &repo.path().join("pkg/mod.py")).code, Some(1));
+}
+
+#[test]
+fn a_linked_file_uses_the_config_nearest_to_the_file_it_leads_to() {
+    let repo = repo(&[("pkg/conga.toml", NO_VISIBILITY), ("pkg/mod.py", PRIVATE_FIRST_PY)]);
+    symlink("pkg/mod.py", repo.path().join("linked.py")).unwrap();
+
+    let check = conga(&[], repo.path());
+
+    assert_eq!(check.code, Some(0), "{}", check.out);
 }
 
 #[test]

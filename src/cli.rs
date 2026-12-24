@@ -10,14 +10,14 @@ use std::num::NonZero;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
 use std::thread;
 
 use clap::{Parser, ValueEnum};
 use serde::Serialize;
 use similar::TextDiff;
 
-use crate::files::{Target, in_file, targets};
+use crate::files::{Target, find_targets, in_file};
 use crate::findings::{Finding, layout_findings};
 use crate::fix::fixed_source;
 
@@ -87,7 +87,7 @@ pub fn main(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
 
 fn run(arguments: &Arguments) -> Result<ExitCode, Box<dyn Error>> {
     let rewriting = arguments.fix || arguments.diff;
-    let mut reports = check_all(targets(&arguments.paths)?, rewriting)?;
+    let mut reports = check_all(&arguments.paths, rewriting)?;
     let mut out = io::stdout().lock();
     if arguments.diff {
         print_diffs(&mut out, &reports)?;
@@ -109,14 +109,13 @@ fn run(arguments: &Arguments) -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::from(u8::from(failed)))
 }
 
-/// Check files on every core, and return the reports that are not clean. The reports, and the error when there are
-/// several, follow the order of the files.
-fn check_all(targets: Vec<Target>, rewriting: bool) -> Result<Vec<Report>, Box<dyn Error>> {
-    let workers = thread::available_parallelism()
-        .map_or(1, NonZero::get)
-        .min(targets.len());
-    let queue = Mutex::new(targets.into_iter().enumerate());
-    let next = || queue.lock().expect("taking a file does not panic").next();
+/// Check the files under paths on every core, and return the reports that are not clean. The reports, and the error
+/// when there are several, follow the order of the files; an error in the search comes first.
+fn check_all(paths: &[PathBuf], rewriting: bool) -> Result<Vec<Report>, Box<dyn Error>> {
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    let (sender, receiver) = mpsc::channel();
+    let queue = Mutex::new(receiver);
+    let next = || queue.lock().expect("taking a file does not panic").recv().ok();
     let work = || -> Vec<_> {
         iter::from_fn(next)
             .map(|(index, target)| (index, check(target, rewriting)))
@@ -124,10 +123,25 @@ fn check_all(targets: Vec<Target>, rewriting: bool) -> Result<Vec<Report>, Box<d
             .filter(|(_, report)| !report.as_ref().is_ok_and(Report::is_clean))
             .collect()
     };
-    let mut checked = thread::scope(|scope| -> io::Result<Vec<_>> {
+    let mut checked = thread::scope(|scope| -> Result<Vec<_>, Box<dyn Error>> {
+        // Owned here, so that it is dropped on every way out: the workers wait for files until then.
+        let sender = sender;
         let threads = (0..workers)
             .map(|_| thread::Builder::new().stack_size(STACK_SIZE).spawn_scoped(scope, work))
             .collect::<io::Result<Vec<_>>>()?;
+        let mut indices = 0_usize..;
+        let searched = find_targets(paths, &mut |target| {
+            let index = indices.next().expect("the range has no end");
+            sender.send((index, target)).expect("the queue outlives the search");
+        });
+        // An idle worker holds the queue until the sender is gone.
+        drop(sender);
+        if searched.is_err() {
+            // Only the error is reported, so the files still waiting need no check.
+            let waiting = queue.lock().expect("taking a file does not panic");
+            waiting.try_iter().for_each(drop);
+        }
+        searched?;
         let joined = threads.into_iter().map(|thread| thread.join());
         Ok(joined
             .flat_map(|results| results.unwrap_or_else(|panic| resume_unwind(panic)))

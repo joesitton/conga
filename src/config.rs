@@ -47,18 +47,18 @@ struct Override {
 }
 
 impl Config {
-    /// The rules for a file, or None when the file is excluded. The last matching override wins.
-    pub fn rules_for(&self, path: &Path, language: &str) -> io::Result<Option<Rules>> {
-        let path = path.canonicalize()?;
+    /// The rules for a file, given by its absolute path, or None when the file is excluded. The last matching override
+    /// wins.
+    pub fn rules_for(&self, path: &Path, language: &str) -> Option<Rules> {
         let relative = path.strip_prefix(&self.root).unwrap_or(Path::new("")).to_string_lossy();
         let components: Vec<&str> = relative.split('/').collect();
         let matches = |globs: &[String]| globs.iter().any(|glob| glob::matches(glob, &components));
         if matches(&self.exclude) {
-            return Ok(None);
+            return None;
         }
         let last = self.overrides.iter().rfind(|item| matches(&item.paths));
         let rules = last.map(|item| &item.rules).or_else(|| self.rules.get(language));
-        Ok(Some(rules.cloned().unwrap_or_else(|| Rules::from(RULES))))
+        Some(rules.cloned().unwrap_or_else(|| Rules::from(RULES)))
     }
 }
 
