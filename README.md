@@ -17,6 +17,15 @@ Works on Python, Go, JavaScript, TypeScript and Rust. It checks, and it fixes.
 +    return path.read_text()
 ```
 
+## Why
+
+Code order is usually an accident: a function sits wherever someone happened to add it.
+conga makes the order mean something. What a file offers is at the top, and how it works
+is below, in the order you'd need it.
+
+This is a convention, like a formatter's. It won't make code faster or more correct, but
+you know where to look in any file, and nobody has to think about it in review.
+
 ## Install
 
 Needs [Rust](https://rustup.rs) 1.100 or later and a C compiler.
