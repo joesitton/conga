@@ -1,18 +1,8 @@
 .DS_Store
 
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-*.egg-info/
-.pytest_cache/
-.ruff_cache/
-.complexipy_cache/
-dist/
-build/
-
-# The Makefile's Semgrep fixture-test stamp
-.semgrep-test.stamp
+# Rust
+/target/
+/dist/
 
 # Agents and editors
 .cortexkit/
