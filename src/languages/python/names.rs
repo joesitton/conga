@@ -7,7 +7,7 @@
 
 use crate::load_order::{CALL_EFFECT, Names};
 use crate::model::NameSet;
-use crate::syntax::Node;
+use crate::syntax::{NameIndex, Node};
 
 /// Decorators that only wrap or mark the definition; applying them registers nothing in source order.
 const PURE_DECORATORS: [&str; 15] = [
@@ -31,15 +31,58 @@ const ACCESSOR_DECORATORS: [&str; 3] = ["setter", "getter", "deleter"];
 /// Calls that read or write the module namespace by string, which name tracking cannot follow.
 const DYNAMIC_CALLS: [&str; 4] = ["globals", "vars", "exec", "eval"];
 
+/// What function bodies and call order need to know, from one walk over the file.
 #[derive(Default)]
-struct Walker<'s> {
+pub struct Index<'s> {
+    pub identifiers: NameIndex<'s>,
+    /// Names in `global` statements.
+    globals: NameIndex<'s>,
+    /// `DYNAMIC_CALLS` functions that are called.
+    dynamic: NameIndex<'s>,
+}
+
+impl<'s> Index<'s> {
+    pub fn new(root: Node<'s, '_>) -> Self {
+        let [identifier, call, global] = root.kind_ids(["identifier", "call", "global_statement"]);
+        let mut index = Index::default();
+        for node in root.descendants(|_| true) {
+            let kind = node.kind_id();
+            if kind == identifier {
+                index.identifiers.push(node.start(), node.text());
+            } else if kind == call {
+                if let Some(name) = dynamic_call(node) {
+                    index.dynamic.push(node.start(), name);
+                }
+            } else if kind == global {
+                for child in node.named_children() {
+                    if child.kind_id() == identifier {
+                        index.globals.push(child.start(), child.text());
+                    }
+                }
+            }
+        }
+        index
+    }
+}
+
+struct Walker<'a, 's> {
+    index: &'a Index<'s>,
     names: Names<'s>,
     /// Names whose object an assignment or deletion changes in place (`x[k] = v`, `x.a = v`).
     mutations: NameSet<'s>,
     calls: bool,
 }
 
-impl<'s> Walker<'s> {
+impl<'a, 's> Walker<'a, 's> {
+    fn new(index: &'a Index<'s>) -> Self {
+        Walker {
+            index,
+            names: Names::default(),
+            mutations: NameSet::new(),
+            calls: false,
+        }
+    }
+
     fn statement(&mut self, node: Node<'s, '_>) {
         match node.kind() {
             "decorated_definition" => self.decorated(node),
@@ -61,7 +104,7 @@ impl<'s> Walker<'s> {
         let Some(definition) = node.field("definition") else {
             return;
         };
-        let mut inner = Walker::default();
+        let mut inner = Walker::new(self.index);
         inner.statement(definition);
         if impure {
             // Applying the decorator is a call that may call the definition (or instantiate the class).
@@ -107,8 +150,8 @@ impl<'s> Walker<'s> {
             match node.kind() {
                 "comment" => {}
                 "lambda" => {
-                    self.names.deferred.extend(identifiers(node));
-                    self.names.deferred_dynamic.extend(dynamic_calls(node));
+                    self.names.deferred.extend(self.index.identifiers.under(node));
+                    self.names.deferred_dynamic.extend(self.index.dynamic.under(node));
                 }
                 "identifier" => {
                     self.names.reads.insert(node.text());
@@ -153,7 +196,7 @@ impl<'s> Walker<'s> {
     }
 
     /// Add everything an inner statement does, except the names it binds.
-    fn merge(&mut self, inner: Walker<'s>) {
+    fn merge(&mut self, inner: Walker<'_, 's>) {
         let names = &mut self.names;
         names.reads.extend(inner.names.reads);
         names.effects.extend(inner.names.effects);
@@ -174,9 +217,9 @@ impl<'s> Walker<'s> {
             }
         }
         if let Some(body) = node.field("body") {
-            self.names.deferred.extend(identifiers(body));
-            self.names.deferred_writes.extend(global_names(body));
-            self.names.deferred_dynamic.extend(dynamic_calls(body));
+            self.names.deferred.extend(self.index.identifiers.under(body));
+            self.names.deferred_writes.extend(self.index.globals.under(body));
+            self.names.deferred_dynamic.extend(self.index.dynamic.under(body));
         }
     }
 
@@ -189,7 +232,7 @@ impl<'s> Walker<'s> {
             self.names.effects.extend(self.names.reads.difference(&before));
         }
         for statement in node.field("body").map(Node::named_children).unwrap_or_default() {
-            let mut inner = Walker::default();
+            let mut inner = Walker::new(self.index);
             inner.statement(statement);
             // Class-body bindings are class attributes, not module names; in-place changes still reach out.
             self.merge(inner);
@@ -221,8 +264,8 @@ impl<'s> Walker<'s> {
     }
 }
 
-pub fn statement_names<'s>(node: Node<'s, '_>) -> Names<'s> {
-    let mut walker = Walker::default();
+pub fn statement_names<'s>(node: Node<'s, '_>, index: &Index<'s>) -> Names<'s> {
+    let mut walker = Walker::new(index);
     walker.statement(node);
     let mut names = walker.names;
     if walker.calls {
@@ -250,6 +293,36 @@ pub fn is_import(node: Node) -> bool {
         node.kind(),
         "import_statement" | "import_from_statement" | "future_import_statement"
     )
+}
+
+/// The name an attribute, call or subscript chain starts from.
+fn root<'s>(mut node: Node<'s, '_>) -> Option<&'s str> {
+    loop {
+        node = match node.kind() {
+            "attribute" | "subscript" => node.field("object").or_else(|| node.field("value"))?,
+            "call" => node.field("function")?,
+            "identifier" => return Some(node.text()),
+            _ => return None,
+        };
+    }
+}
+
+/// The name of the `DYNAMIC_CALLS` function a call node calls by bare name.
+///
+/// `vars(obj)` only reads obj's attributes; just `vars()` reaches the namespace.
+fn dynamic_call<'s>(node: Node<'s, '_>) -> Option<&'s str> {
+    if node.kind() != "call" {
+        return None;
+    }
+    let function = node
+        .field("function")
+        .filter(|function| function.kind() == "identifier")?;
+    let name = function.text();
+    let has_arguments = || {
+        node.field("arguments")
+            .is_some_and(|list| !list.named_children().is_empty())
+    };
+    (DYNAMIC_CALLS.contains(&name) && !(name == "vars" && has_arguments())).then_some(name)
 }
 
 fn add_targets<'s>(names: &mut NameSet<'s>, node: Option<Node<'s, '_>>) {
@@ -291,46 +364,6 @@ fn is_pure(target: Node) -> bool {
     }
 }
 
-/// The name an attribute, call or subscript chain starts from.
-fn root<'s>(mut node: Node<'s, '_>) -> Option<&'s str> {
-    loop {
-        node = match node.kind() {
-            "attribute" | "subscript" => node.field("object").or_else(|| node.field("value"))?,
-            "call" => node.field("function")?,
-            "identifier" => return Some(node.text()),
-            _ => return None,
-        };
-    }
-}
-
-fn identifiers<'s, 't>(node: Node<'s, 't>) -> impl Iterator<Item = &'s str> + use<'s, 't> {
-    node.descendants(|_| true)
-        .filter(|node| node.kind() == "identifier")
-        .map(Node::text)
-}
-
-fn dynamic_calls<'s, 't>(node: Node<'s, 't>) -> impl Iterator<Item = &'s str> + use<'s, 't> {
-    node.descendants(|_| true).filter_map(dynamic_call)
-}
-
-/// The name of the `DYNAMIC_CALLS` function a call node calls by bare name.
-///
-/// `vars(obj)` only reads obj's attributes; just `vars()` reaches the namespace.
-fn dynamic_call<'s>(node: Node<'s, '_>) -> Option<&'s str> {
-    if node.kind() != "call" {
-        return None;
-    }
-    let function = node
-        .field("function")
-        .filter(|function| function.kind() == "identifier")?;
-    let name = function.text();
-    let has_arguments = || {
-        node.field("arguments")
-            .is_some_and(|list| !list.named_children().is_empty())
-    };
-    (DYNAMIC_CALLS.contains(&name) && !(name == "vars" && has_arguments())).then_some(name)
-}
-
 /// Add the root names of subscript and attribute targets, whose objects the assignment changes in place.
 fn add_mutated<'s>(names: &mut NameSet<'s>, node: Option<Node<'s, '_>>) {
     let Some(node) = node else {
@@ -343,12 +376,4 @@ fn add_mutated<'s>(names: &mut NameSet<'s>, node: Option<Node<'s, '_>>) {
             add_mutated(names, Some(child));
         }
     }
-}
-
-fn global_names<'s, 't>(body: Node<'s, 't>) -> impl Iterator<Item = &'s str> + use<'s, 't> {
-    body.descendants(|_| true)
-        .filter(|node| node.kind() == "global_statement")
-        .flat_map(Node::named_children)
-        .filter(|child| child.kind() == "identifier")
-        .map(Node::text)
 }

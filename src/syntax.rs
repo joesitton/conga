@@ -26,6 +26,17 @@ impl<'s, 't> Node<'s, 't> {
         self.inner.kind()
     }
 
+    /// The kind as a number, which is much cheaper to compare than its name. See `kind_ids`.
+    pub fn kind_id(self) -> u16 {
+        self.inner.kind_id()
+    }
+
+    /// The numbers of some named kinds in the node's language.
+    pub fn kind_ids<const N: usize>(self, kinds: [&str; N]) -> [u16; N] {
+        let language = self.inner.language();
+        kinds.map(|kind| language.id_for_node_kind(kind, true))
+    }
+
     pub fn text(self) -> &'s str {
         &self.source[self.inner.byte_range()]
     }
@@ -126,6 +137,29 @@ impl<'s, 't> Node<'s, 't> {
     fn starts_line(self) -> bool {
         let above = &self.source[..self.start()];
         is_blank(&above[above.rfind('\n').map_or(0, |newline| newline + 1)..])
+    }
+}
+
+/// Names with where they start, in source order. It finds the names under a node without walking the tree again.
+#[derive(Default)]
+pub struct NameIndex<'s>(Vec<(usize, &'s str)>);
+
+impl<'s> NameIndex<'s> {
+    /// Names under a node in order of first appearance, for call order.
+    pub fn references(&self, node: Node) -> Vec<&'s str> {
+        unique(self.under(node))
+    }
+
+    /// Add a name; its position must not be before the last one.
+    pub fn push(&mut self, start: usize, name: &'s str) {
+        self.0.push((start, name));
+    }
+
+    pub fn under(&self, node: Node) -> impl Iterator<Item = &'s str> + '_ {
+        let from = self.0.partition_point(|&(start, _)| start < node.start());
+        let below = self.0[from..].iter();
+        let end = node.end();
+        below.take_while(move |&&(start, _)| start < end).map(|&(_, name)| name)
     }
 }
 

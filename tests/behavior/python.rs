@@ -7,7 +7,7 @@ use conga::languages::python::extract_python;
 
 use crate::support::{assert_in_order, conga, fix, is_installed, messages, refusal};
 
-const IMPORT_TIME_CASES: [(&str, &str); 9] = [
+const IMPORT_TIME_CASES: [(&str, &str); 11] = [
     (
         "subscript assignment",
         "ENV = {}\n\n\ndef main():\n    pass\n\n\nENV[\"TOKEN\"] = \"x\"\n\n\nclass Settings:\n    token = ENV[\"TOKEN\"]\n",
@@ -52,6 +52,25 @@ const IMPORT_TIME_CASES: [(&str, &str); 9] = [
             "def _setup():\n    global CONFIG\n    CONFIG = 1\n\n\n",
             "_setup()\n\n\n",
             "class C:\n    x = CONFIG\n",
+        ),
+    ),
+    (
+        "second name of a global statement, written without a visible call",
+        concat!(
+            "class _Registry:\n    def __class_getitem__(cls, key):\n",
+            "        global FIRST, SECOND\n        FIRST = SECOND = key\n\n\n",
+            "def main():\n    pass\n\n\n",
+            "_Registry[\"x\"]\n\n\n",
+            "class C:\n    x = SECOND\n",
+        ),
+    ),
+    (
+        "lambda that calls a helper defined below it",
+        concat!(
+            "load = lambda: _make()\n\n\n",
+            "def main():\n    pass\n\n\n",
+            "def _make():\n    return 1\n\n\n",
+            "class C:\n    x = load()\n",
         ),
     ),
     (
@@ -113,6 +132,16 @@ fn globals_in_a_helper_called_at_import_time_makes_a_needed_move_unfixable() {
     let source = concat!(
         "def _h():\n    pass\n\n\ndef run():\n    pass\n\n\n",
         "def _install():\n    globals()['X'] = 1\n\n\n_install()\n",
+    );
+
+    assert!(refusal(extract_python, source).contains("globals"));
+}
+
+#[test]
+fn globals_in_a_lambda_called_at_import_time_makes_a_needed_move_unfixable() {
+    let source = concat!(
+        "def _h():\n    pass\n\n\ndef run():\n    pass\n\n\n",
+        "install = lambda: globals().update(X=1)\n\n\ninstall()\n",
     );
 
     assert!(refusal(extract_python, source).contains("globals"));

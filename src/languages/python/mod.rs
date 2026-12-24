@@ -4,9 +4,9 @@ use std::ops::Range;
 
 use crate::load_order::{Statement, with_import_names};
 use crate::model::{FileLayout, Kind, Unit};
-use crate::syntax::{Node, is_semicolon, parse, references, span_end, span_start, unique};
+use crate::syntax::{Node, is_semicolon, parse, span_end, span_start, unique};
 
-use names::{dynamic_reason, is_import, statement_names};
+use names::{Index, dynamic_reason, is_import, statement_names};
 
 mod names;
 
@@ -14,6 +14,7 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
     let tree = parse(tree_sitter_python::LANGUAGE, source);
     let root = Node::root(&tree, source);
     let nodes = root.children();
+    let names = Index::new(root);
     let mut layout = FileLayout::new(2);
     // Python rejects a file that ends right after a trailing backslash, but the parser accepts it.
     let ends_in_backslash = |last: &Node| is_line_continuation(*last) && last.end() == source.len();
@@ -31,11 +32,11 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
         }
         let definition = definition(node);
         if let Some(class) = definition.filter(|definition| definition.kind() == "class_definition") {
-            layout.add_group(class.field_text("name"), members(class));
+            layout.add_group(class.field_text("name"), members(class, &names));
         }
         statements.push(Statement {
-            unit: declaration(node, definition, span(&nodes, index)),
-            names: statement_names(node),
+            unit: declaration(node, definition, span(&nodes, index), &names),
+            names: statement_names(node, &names),
         });
     }
     let expanded = with_import_names(statements);
@@ -75,32 +76,32 @@ fn definition<'s, 't>(node: Node<'s, 't>) -> Option<Node<'s, 't>> {
 }
 
 /// Methods move; dunder methods and every other class-body statement stay in place.
-fn members<'s>(class: Node<'s, '_>) -> Vec<Unit<'s>> {
+fn members<'s>(class: Node<'s, '_>, names: &Index<'s>) -> Vec<Unit<'s>> {
     let nodes = class.field("body").map(Node::children).unwrap_or_default();
     let statements = nodes
         .iter()
         .enumerate()
         .filter(|&(_, &node)| is_statement(node))
         .map(|(index, &node)| Statement {
-            unit: member(node, span(&nodes, index)),
-            names: statement_names(node),
+            unit: member(node, span(&nodes, index), names),
+            names: statement_names(node, names),
         })
         .collect();
     let expanded = with_import_names(statements);
     expanded.into_iter().map(|statement| statement.unit).collect()
 }
 
-fn member<'s>(node: Node<'s, '_>, span: Range<usize>) -> Unit<'s> {
+fn member<'s>(node: Node<'s, '_>, span: Range<usize>, names: &Index<'s>) -> Unit<'s> {
     let definition = definition(node);
     let name = definition.map_or("", |definition| definition.field_text("name"));
     match definition {
         Some(method) if method.kind() == "function_definition" && !is_dunder(name) => Unit {
             private: is_private(name),
-            calls: calls(method, node),
+            calls: calls(method, node, names),
             ..Unit::new(Kind::Method, name, method.line(), span)
         },
         _ => Unit {
-            calls: references(node),
+            calls: names.identifiers.references(node),
             ..Unit::new(Kind::Fixed, name, node.line(), span)
         },
     }
@@ -115,22 +116,28 @@ fn is_private(name: &str) -> bool {
 }
 
 /// References in a definition's decorators, then its body: the decorators move with it.
-fn calls<'s>(definition: Node<'s, '_>, outer: Node<'s, '_>) -> Vec<&'s str> {
+fn calls<'s>(definition: Node<'s, '_>, outer: Node<'s, '_>, names: &Index<'s>) -> Vec<&'s str> {
     let decorators = outer.children().into_iter().filter(|child| child.kind() == "decorator");
-    unique(decorators.chain(definition.field("body")).flat_map(references))
+    let parts = decorators.chain(definition.field("body"));
+    unique(parts.flat_map(|part| names.identifiers.under(part)))
 }
 
 fn span(siblings: &[Node], index: usize) -> Range<usize> {
     span_start(siblings, index, 1)..span_end(siblings, index, is_terminator)
 }
 
-fn declaration<'s>(node: Node<'s, '_>, definition: Option<Node<'s, '_>>, span: Range<usize>) -> Unit<'s> {
+fn declaration<'s>(
+    node: Node<'s, '_>,
+    definition: Option<Node<'s, '_>>,
+    span: Range<usize>,
+    names: &Index<'s>,
+) -> Unit<'s> {
     if is_import(node) {
         return Unit::new(Kind::Import, "", node.line(), span);
     }
     let Some(definition) = definition else {
         return Unit {
-            calls: references(node),
+            calls: names.identifiers.references(node),
             ..Unit::new(Kind::Setup, "", node.line(), span)
         };
     };
@@ -139,7 +146,7 @@ fn declaration<'s>(node: Node<'s, '_>, definition: Option<Node<'s, '_>>, span: R
     let kind = if is_class { Kind::Class } else { Kind::Function };
     Unit {
         private: !is_class && is_private(name),
-        calls: calls(definition, node),
+        calls: calls(definition, node, names),
         ..Unit::new(kind, name, definition.line(), span)
     }
 }
