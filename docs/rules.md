@@ -140,6 +140,10 @@ matches nothing.
 
 A file that is not UTF-8 is checked, but not fixed.
 
+In a git repository, files that git ignores are skipped. A file that is tracked is
+always checked, and so is an ignored file or directory you name yourself. If git
+cannot answer, conga says so and checks every file.
+
 Unknown keys, unknown or repeated rules, and invalid TOML stop conga with exit
 code 2. Generated Go files and `.git`, `.venv`, `__pycache__`, `node_modules`,
 `pb` and `vendor` directories are always skipped. So are JavaScript files that

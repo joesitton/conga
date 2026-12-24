@@ -1,17 +1,21 @@
 //! The command: its modes, the files it finds, its output, and fixes that treat every language alike.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 use std::process::Command;
 
+use conga::git::command_in;
 use conga::languages::go::extract_go;
 use conga::languages::javascript::extract_typescript;
 use conga::languages::python::extract_python;
 use conga::model::Extractor;
 
 use crate::go::GO_CONSTRUCTOR_DISORDER;
-use crate::support::{assert_in_order, conga, fix};
+use crate::support::{assert_in_order, conga, fix, is_installed};
 
 const GO_DISORDER: &str = "package p\n\nfunc helper() {}\n\nfunc A() {}\n";
 
@@ -201,6 +205,105 @@ fn cli_stops_on_a_directory_it_cannot_read() {
 }
 
 #[test]
+fn cli_skips_what_git_ignores_unless_it_is_tracked_or_named() {
+    if !is_installed("git") {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let write = |name: &str, text: &str| {
+        fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+        fs::write(root.join(name), text).unwrap();
+    };
+    write(".gitignore", "build/\n*.gen.go\n");
+    write("inner/.gitignore", "out/\n");
+    for name in [
+        "a.gen.go",
+        "pkg/build/deep/x.go",
+        "pkg/build/tracked.go",
+        "pkg/build/untracked.go",
+        "pkg/new.go",
+        "inner/build/x.go",
+        "inner/out/x.go",
+    ] {
+        write(name, GO_DISORDER);
+    }
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["add", "--force", "pkg/build/tracked.go"]);
+    // A repository inside another one, such as a submodule, has its own rules.
+    git(&root.join("inner"), &["init", "--quiet"]);
+
+    let found = |name: &str| reported_paths(&root, &conga(&["--format", "json"], &root.join(name)).out);
+
+    let in_pkg = ["pkg/build/tracked.go", "pkg/new.go"];
+    assert_eq!(found(""), ["inner/build/x.go", in_pkg[0], in_pkg[1]]);
+    assert_eq!(found("pkg"), in_pkg);
+    assert_eq!(found("pkg/build/deep"), ["pkg/build/deep/x.go"]);
+    assert_eq!(found("a.gen.go"), ["a.gen.go"]);
+    // Git lists what is in this directory one by one, because one file in it is tracked.
+    let in_build = ["deep/x.go", "tracked.go", "untracked.go"].map(|name| format!("pkg/build/{name}"));
+    assert_eq!(found("pkg/build"), in_build);
+    // No rule matches these directories, only everything in them.
+    write("out/x.go", GO_DISORDER);
+    write("cache/deep/x.go", GO_DISORDER);
+    write("cache/.gitignore", "*\n");
+    write(".gitignore", "build/\n*.gen.go\nout/*\n");
+    assert_eq!(found("out"), ["out/x.go"]);
+    assert_eq!(found("cache"), ["cache/deep/x.go"]);
+    assert_eq!(found("cache/deep"), ["cache/deep/x.go"]);
+
+    // Git sets these for its hooks, and they would lead every question to one repository.
+    let in_hook = Command::new(env!("CARGO_BIN_EXE_conga"))
+        .args(["--format", "json", "."])
+        .current_dir(&root)
+        .env("GIT_DIR", root.join("inner/.git"))
+        .env("GIT_INDEX_FILE", root.join("inner/.git/index"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8(in_hook.stdout).unwrap();
+    assert_eq!(reported_paths(&root, &out), found(""));
+}
+
+#[test]
+fn cli_skips_ignored_files_whatever_their_name_is_made_of() {
+    if !is_installed("git") {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    git(&root, &["init", "--quiet"]);
+    fs::write(root.join(".gitignore"), "*.gen.go\n").unwrap();
+    // A letter followed by its accent; git on macOS prints both as one character.
+    let accented = root.join("dire\u{301}");
+    fs::create_dir(&accented).unwrap();
+    for name in ["cafe\u{301}.gen.go", "caf\u{e9}s.gen.go", "kept.go"] {
+        fs::write(accented.join(name), GO_DISORDER).unwrap();
+    }
+    // Only some file systems accept a name that is not UTF-8.
+    let _ = fs::write(accented.join(OsStr::from_bytes(b"caf\xe9.gen.go")), GO_DISORDER);
+
+    for named in [&root, &accented] {
+        let run = conga(&["--format", "json"], named);
+
+        assert_eq!(reported_paths(&accented, &run.out), ["kept.go"]);
+    }
+}
+
+#[test]
+fn cli_checks_every_file_and_says_so_when_git_fails() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join(".git"), "not a repository\n").unwrap();
+    fs::write(directory.path().join(".gitignore"), "*.go\n").unwrap();
+    fs::write(directory.path().join("sample.go"), GO_DISORDER).unwrap();
+
+    let run = conga(&[], directory.path());
+
+    assert_eq!(run.code, Some(1));
+    assert!(run.out.contains("sample.go:3:"));
+    assert!(run.err.contains("cannot tell which files git ignores"), "{}", run.err);
+}
+
+#[test]
 fn cli_accepts_a_file_that_is_not_utf8_when_it_needs_no_fix() {
     let directory = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &[u8]| fs::write(directory.path().join(name), text).unwrap();
@@ -300,14 +403,23 @@ fn cli_walks_a_directory_in_order_without_skipped_or_linked_directories() {
     symlink("b.go", root.join("linked.go")).unwrap();
     symlink("missing.go", root.join("dead.go")).unwrap();
 
-    let found: serde_json::Value = serde_json::from_str(&conga(&["--format", "json"], root).out).unwrap();
+    let paths = reported_paths(root, &conga(&["--format", "json"], root).out);
 
-    let paths: Vec<&str> = found
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|finding| finding["path"].as_str().unwrap())
-        .collect();
-    let expected = [".hidden/h.go", "b/m.go", "b.go", "linked.go"].map(|name| root.join(name).display().to_string());
-    assert_eq!(paths, expected);
+    assert_eq!(paths, [".hidden/h.go", "b/m.go", "b.go", "linked.go"]);
+}
+
+#[track_caller]
+fn git(directory: &Path, arguments: &[&str]) {
+    let done = command_in(directory).args(arguments).output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// The files in JSON output, relative to a directory.
+fn reported_paths(root: &Path, json: &str) -> Vec<String> {
+    let found: serde_json::Value = serde_json::from_str(json).unwrap();
+    let paths = found.as_array().unwrap().iter().map(|finding| {
+        let path = Path::new(finding["path"].as_str().unwrap());
+        path.strip_prefix(root).unwrap_or(path).display().to_string()
+    });
+    paths.collect()
 }

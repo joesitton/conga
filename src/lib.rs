@@ -5,6 +5,7 @@ pub mod config;
 mod files;
 pub mod findings;
 pub mod fix;
+pub mod git;
 mod glob;
 pub mod languages;
 mod load_order;

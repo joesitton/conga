@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::config::ConfigResolver;
+use crate::git::{Ignored, ignored_under, is_repository};
 use crate::languages::{Language, language_of};
 use crate::model::Rules;
 
@@ -54,7 +55,8 @@ fn source_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     if root.is_file() {
         files.push(root);
     } else {
-        collect_files(&root, &mut files)?;
+        let resolved = in_file(path, path.canonicalize())?;
+        collect_files(&root, &resolved, &ignored_under(&resolved), &mut files)?;
         files.sort();
     }
     files.retain(|file| {
@@ -64,16 +66,28 @@ fn source_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// Add every file under a directory; symlinks to directories are not followed.
-fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+/// Add every file under a directory that git does not ignore; symlinks to directories are not followed.
+///
+/// `resolved` is the directory's absolute path, and `ignored` is what git ignores in its repository.
+fn collect_files(directory: &Path, resolved: &Path, ignored: &Ignored, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let is_current = directory.as_os_str().is_empty();
     let listed = if is_current { Path::new(".") } else { directory };
     for entry in in_file(listed, fs::read_dir(listed))? {
         let entry = in_file(listed, entry)?;
-        let path = directory.join(entry.file_name());
+        let name = entry.file_name();
+        let (path, resolved) = (directory.join(&name), resolved.join(&name));
+        if ignored.contains(&resolved) {
+            continue;
+        }
         if in_file(&path, entry.file_type())?.is_dir() {
-            if !SKIPPED_PARTS.iter().any(|name| entry.file_name() == *name) {
-                collect_files(&path, files)?;
+            if SKIPPED_PARTS.iter().any(|skipped| name == *skipped) {
+                continue;
+            }
+            if is_repository(&resolved) {
+                // A repository inside another one, such as a submodule, has its own rules.
+                collect_files(&path, &resolved, &ignored_under(&resolved), files)?;
+            } else {
+                collect_files(&path, &resolved, ignored, files)?;
             }
         } else if path.is_file() {
             files.push(path);

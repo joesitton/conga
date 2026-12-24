@@ -28,6 +28,19 @@ fn exit_code_says_whether_the_fix_broke_a_check() {
 }
 
 #[test]
+fn files_that_an_ignore_rule_matches_are_fixed_too() {
+    // The copy cannot tell which of them the project tracks.
+    let project = tempfile::tempdir().unwrap();
+    fs::write(project.path().join(".gitignore"), "build/\n").unwrap();
+    fs::create_dir(project.path().join("build")).unwrap();
+    fs::write(project.path().join("build/mod.py"), DISORDER).unwrap();
+
+    let done = try_project(project.path(), "head -1 build/mod.py | grep -q _helper", &[]);
+
+    assert_eq!(done.status.code(), Some(1), "{done:?}");
+}
+
+#[test]
 fn a_path_or_link_out_of_the_copy_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let project = directory.path().join("project");

@@ -11,6 +11,7 @@ use std::process::{Command, ExitCode};
 use std::{env, fs, io};
 
 use clap::Parser;
+use conga::git::command_in;
 
 /// conga skips these, and package managers link out of them.
 const DEPENDENCIES: [&str; 2] = ["node_modules", ".venv"];
@@ -50,9 +51,11 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         return Ok(ExitCode::from(2));
     }
     env::set_current_dir(&copy)?;
-    let initialized = Command::new("git").args(["init", "--quiet"]).status()?;
-    if !initialized.success() {
-        return Err("git init failed".into());
+    // conga skips untracked files that git ignores, and the copy cannot tell which files the project tracks.
+    for arguments in [&["init", "--quiet"][..], &["add", "--force", "--intent-to-add", "."]] {
+        if !command_in(&copy).args(arguments).status()?.success() {
+            return Err(format!("git {} failed", arguments[0]).into());
+        }
     }
     if arguments.keep {
         println!("copy: {}", copy.display());
