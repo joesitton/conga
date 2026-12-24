@@ -3,8 +3,8 @@
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 
-use crate::languages::syntax::{Node, parse, references, span_end, span_start};
 use crate::model::{FileLayout, Kind, MemberGroup, Unit};
+use crate::syntax::{Node, is_semicolon, parse, references, span_end, span_start};
 
 pub fn extract_go(source: &str) -> FileLayout<'_> {
     let tree = parse(tree_sitter_go::LANGUAGE, source);
@@ -18,7 +18,7 @@ pub fn extract_go(source: &str) -> FileLayout<'_> {
     let mut layout = FileLayout::new(1);
     layout.has_error = root.has_error();
     for (index, &node) in nodes.iter().enumerate() {
-        let span = span_start(&nodes, index, 1)..span_end(&nodes, index);
+        let span = span_start(&nodes, index, 1)..span_end(&nodes, index, is_semicolon);
         let Some(unit) = unit(node, span, &types) else {
             continue;
         };

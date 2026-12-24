@@ -5,9 +5,9 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::findings::layout_findings;
-use crate::languages::syntax::is_blank;
 use crate::model::{Extractor, FileLayout, Kind, MEMBER_BLANK_LINES, Rule, Rules, Unit};
 use crate::plan::{Plan, PlanError, constructor_order, declaration_plan, kind_rank, member_plan};
+use crate::text::is_blank;
 
 /// A file cannot be reordered automatically; the reason is user-facing.
 #[derive(Debug)]

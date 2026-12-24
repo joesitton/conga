@@ -5,9 +5,9 @@
 //! namespace pulls in what that function body (or the class's method bodies) reads, because the reference is usually
 //! a call.
 
-use crate::languages::import_names::{CALL_EFFECT, Names};
-use crate::languages::syntax::Node;
+use crate::load_order::{CALL_EFFECT, Names};
 use crate::model::NameSet;
+use crate::syntax::Node;
 
 /// Decorators that only wrap or mark the definition; applying them registers nothing in source order.
 const PURE_DECORATORS: [&str; 15] = [

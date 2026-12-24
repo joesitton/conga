@@ -9,13 +9,16 @@ use std::sync::LazyLock;
 use regex::Regex;
 use tree_sitter::Language;
 
-use crate::languages::import_names::{CALL_EFFECT, Statement, with_import_names};
-use crate::languages::javascript_names::{
+use crate::load_order::{CALL_EFFECT, Statement, with_import_names};
+use crate::model::{FileLayout, Kind, NameSet, Unit};
+use crate::syntax::{Node, is_semicolon, parse, span_end, span_start};
+
+use names::{
     decorators, is_class, is_function_declaration, is_function_value, is_type_declaration, is_value_declaration,
     load_names, references, uses_commonjs_exports, value_names,
 };
-use crate::languages::syntax::{Node, is_semicolon, parse, span_end, span_start};
-use crate::model::{FileLayout, Kind, NameSet, Unit};
+
+mod names;
 
 /// Comments that tools apply to the whole file; `eslint-disable-next-line` belongs to the line below it.
 static FILE_COMMENT: LazyLock<Regex> = LazyLock::new(|| {
@@ -157,7 +160,7 @@ fn end(siblings: &[Node], index: usize) -> usize {
         }
         tail = last.children();
     }
-    span_end(siblings, index)
+    span_end(siblings, index, is_semicolon)
 }
 
 /// The siblings without the leading directives and comments that apply to the whole file, which stay at the top.

@@ -5,20 +5,16 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
 use serde::Serialize;
 use similar::TextDiff;
 
-use crate::config::ConfigResolver;
+use crate::files::{Target, in_file, targets};
 use crate::findings::{Finding, layout_findings};
 use crate::fix::fixed_source;
-use crate::languages::{Language, language_of};
-use crate::model::Rules;
-
-const SKIPPED_PARTS: [&str; 6] = [".git", ".venv", "__pycache__", "node_modules", "pb", "vendor"];
 
 /// Check, preview, or fix declaration order for Python, Go, JavaScript, TypeScript and Rust files.
 #[derive(Parser)]
@@ -41,12 +37,6 @@ struct Arguments {
 enum Format {
     Text,
     Json,
-}
-
-struct Target {
-    path: PathBuf,
-    language: &'static Language,
-    rules: Rules,
 }
 
 /// A file with findings, a fix, or a reason it cannot be fixed.
@@ -108,65 +98,6 @@ fn run(arguments: &Arguments) -> Result<ExitCode, Box<dyn Error>> {
     }
     let failed = !reports.is_empty() || (arguments.diff && changed);
     Ok(ExitCode::from(u8::from(failed)))
-}
-
-/// Source files under paths with the rules their nearest configuration assigns; excluded files are dropped.
-fn targets(paths: &[PathBuf]) -> Result<Vec<Target>, Box<dyn Error>> {
-    for path in paths {
-        in_file(path, fs::metadata(path))?;
-    }
-    let mut resolver = ConfigResolver::default();
-    let mut targets = Vec::new();
-    for path in paths.iter().flat_map(|path| source_files(path)) {
-        let Some(language) = language_of(&path) else {
-            continue;
-        };
-        let resolved = in_file(&path, path.canonicalize())?;
-        let directory = resolved.parent().unwrap_or(Path::new("/"));
-        let config = resolver.config_for(directory)?;
-        if let Some(rules) = in_file(&path, config.rules_for(&path, language.name))? {
-            targets.push(Target { path, language, rules });
-        }
-    }
-    Ok(targets)
-}
-
-/// Name the file an operation failed on.
-fn in_file<T>(path: &Path, result: io::Result<T>) -> Result<T, String> {
-    result.map_err(|error| format!("{}: {error}", path.display()))
-}
-
-/// The path itself when it is a file, or the files under it in sorted order.
-fn source_files(path: &Path) -> Vec<PathBuf> {
-    let root: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
-    let mut files = Vec::new();
-    if root.is_file() {
-        files.push(root);
-    } else {
-        collect_files(&root, &mut files);
-        files.sort();
-    }
-    files.retain(|file| {
-        let skipped = |part: Component| SKIPPED_PARTS.iter().any(|name| part.as_os_str() == *name);
-        language_of(file).is_some() && !file.components().any(skipped)
-    });
-    files
-}
-
-/// Add every file under a directory; symlinks to directories are not followed.
-fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) {
-    let is_current = directory.as_os_str().is_empty();
-    let entries = fs::read_dir(if is_current { Path::new(".") } else { directory });
-    for entry in entries.into_iter().flatten().flatten() {
-        let path = directory.join(entry.file_name());
-        if entry.file_type().is_ok_and(|file_type| file_type.is_dir()) {
-            if !SKIPPED_PARTS.iter().any(|name| entry.file_name() == *name) {
-                collect_files(&path, files);
-            }
-        } else if path.is_file() {
-            files.push(path);
-        }
-    }
 }
 
 /// Report findings; compute a fix when there are findings or when rewriting.

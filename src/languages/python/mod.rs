@@ -2,12 +2,13 @@
 
 use std::ops::Range;
 
-use crate::languages::import_names::{Statement, with_import_names};
-use crate::languages::python_names::{dynamic_reason, is_import, statement_names};
-use crate::languages::syntax::{
-    Node, is_line_continuation, is_semicolon, parse, references, span_end, span_start, unique,
-};
+use crate::load_order::{Statement, with_import_names};
 use crate::model::{FileLayout, Kind, Unit};
+use crate::syntax::{Node, is_semicolon, parse, references, span_end, span_start, unique};
+
+use names::{dynamic_reason, is_import, statement_names};
+
+mod names;
 
 pub fn extract_python(source: &str) -> FileLayout<'_> {
     let tree = parse(tree_sitter_python::LANGUAGE, source);
@@ -33,7 +34,7 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
             layout.add_group(class.field_text("name"), members(class));
         }
         statements.push(Statement {
-            unit: declaration(node, definition, span_start(&nodes, index, 1)..span_end(&nodes, index)),
+            unit: declaration(node, definition, span(&nodes, index)),
             names: statement_names(node),
         });
     }
@@ -46,10 +47,19 @@ pub fn extract_python(source: &str) -> FileLayout<'_> {
     layout
 }
 
-/// Whether a child of a module or class body is a statement; a semicolon or trailing backslash belongs to the one
-/// before it.
+/// Whether a node is a backslash that ends a line, with its newline.
+fn is_line_continuation(node: Node) -> bool {
+    node.kind() == "line_continuation"
+}
+
+/// Whether a child of a module or class body is a statement.
 fn is_statement(node: Node) -> bool {
-    node.kind() != "comment" && !is_semicolon(node) && !is_line_continuation(node)
+    node.kind() != "comment" && !is_terminator(node)
+}
+
+/// Whether a node belongs to the statement before it: a semicolon or a trailing backslash.
+fn is_terminator(node: Node) -> bool {
+    is_semicolon(node) || is_line_continuation(node)
 }
 
 fn is_docstring(node: Node) -> bool {
@@ -72,7 +82,7 @@ fn members<'s>(class: Node<'s, '_>) -> Vec<Unit<'s>> {
         .enumerate()
         .filter(|&(_, &node)| is_statement(node))
         .map(|(index, &node)| Statement {
-            unit: member(node, span_start(&nodes, index, 1)..span_end(&nodes, index)),
+            unit: member(node, span(&nodes, index)),
             names: statement_names(node),
         })
         .collect();
@@ -108,6 +118,10 @@ fn is_private(name: &str) -> bool {
 fn calls<'s>(definition: Node<'s, '_>, outer: Node<'s, '_>) -> Vec<&'s str> {
     let decorators = outer.children().into_iter().filter(|child| child.kind() == "decorator");
     unique(decorators.chain(definition.field("body")).flat_map(references))
+}
+
+fn span(siblings: &[Node], index: usize) -> Range<usize> {
+    span_start(siblings, index, 1)..span_end(siblings, index, is_terminator)
 }
 
 fn declaration<'s>(node: Node<'s, '_>, definition: Option<Node<'s, '_>>, span: Range<usize>) -> Unit<'s> {

@@ -5,6 +5,8 @@ use std::iter;
 
 use tree_sitter::{Language, Parser, Tree};
 
+use crate::text::is_blank;
+
 /// A syntax node together with the source it was parsed from.
 #[derive(Clone, Copy)]
 pub struct Node<'s, 't> {
@@ -152,15 +154,15 @@ pub fn span_start(siblings: &[Node], index: usize, blank_lines: usize) -> usize 
     first.start()
 }
 
-/// End of a declaration, with the semicolons and comments that follow it on its last line.
-pub fn span_end(siblings: &[Node], index: usize) -> usize {
+/// End of a declaration, with the terminators (such as semicolons) and comments that follow it on its last line.
+pub fn span_end(siblings: &[Node], index: usize, is_terminator: fn(Node) -> bool) -> usize {
     let mut end = siblings[index];
     for &follower in &siblings[index + 1..] {
         // A comment that starts its line belongs to what is below it, as in `span_start`. It can still be on the row
-        // a statement ends on: after a trailing backslash, Python's statements end at the start of the next line.
+        // a declaration ends on, when a terminator includes its newline.
         // Rust's `///` (an `outer` doc comment) documents the next item wherever it starts.
         let is_trailing_comment = is_comment(follower) && !follower.starts_line() && follower.field("outer").is_none();
-        let belongs = is_semicolon(follower) || is_line_continuation(follower) || is_trailing_comment;
+        let belongs = is_terminator(follower) || is_trailing_comment;
         if !belongs || follower.start_row() != end.end_row() {
             break;
         }
@@ -177,11 +179,6 @@ pub fn is_semicolon(node: Node) -> bool {
     matches!(node.kind(), ";" | "empty_statement")
 }
 
-/// Whether a node is a backslash that ends a line in Python, with its newline.
-pub fn is_line_continuation(node: Node) -> bool {
-    node.kind() == "line_continuation"
-}
-
 /// Names (including attribute and Go selector names) in order of first appearance, for call order.
 pub fn references<'s>(node: Node<'s, '_>) -> Vec<&'s str> {
     let names = node
@@ -194,10 +191,4 @@ pub fn references<'s>(node: Node<'s, '_>) -> Vec<&'s str> {
 pub fn unique<'s>(names: impl IntoIterator<Item = &'s str>) -> Vec<&'s str> {
     let mut seen = HashSet::new();
     names.into_iter().filter(|&name| seen.insert(name)).collect()
-}
-
-/// Whether text is only ASCII whitespace.
-pub fn is_blank(text: &str) -> bool {
-    // `trim_ascii` would keep a vertical tab.
-    text.bytes().all(|byte| matches!(byte, b' ' | b'\t'..=b'\r'))
 }

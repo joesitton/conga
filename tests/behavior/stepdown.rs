@@ -2,7 +2,7 @@
 
 use conga::languages::go::extract_go;
 use conga::languages::python::extract_python;
-use conga::model::{Rule, Rules};
+use conga::model::{Extractor, Rule, Rules};
 
 use crate::support::{assert_in_order, fix, fix_with, messages, messages_with};
 
@@ -16,6 +16,79 @@ const GO_HELPERS: &str = concat!(
     "func load() int { return 0 }\n\n",
     "func trim(d int) int { return d }\n",
 );
+
+const STEPDOWN_AFTER_OTHER_MOVES: [(&str, Extractor, &str); 4] = [
+    (
+        "python class below a caller",
+        extract_python,
+        concat!(
+            "def run():\n    _a()\n\n\n",
+            "class C:\n    def go(self):\n        _b()\n\n\n",
+            "def _b():\n    pass\n\n\n",
+            "def _a():\n    pass\n",
+        ),
+    ),
+    (
+        "python class whose methods reorder",
+        extract_python,
+        concat!(
+            "class C:\n    def _p(self):\n        _b()\n\n    def go(self):\n        _a()\n\n\n",
+            "def _a():\n    pass\n\n\n",
+            "def _b():\n    pass\n",
+        ),
+    ),
+    (
+        "python decorated class that moves down",
+        extract_python,
+        concat!(
+            "def _a():\n    pass\n\n\n",
+            "def _register(cls):\n    return cls\n\n\n",
+            "@_register\nclass C:\n    def go(self):\n        _a()\n\n\n",
+            "def f():\n    pass\n",
+        ),
+    ),
+    (
+        "go constructor below a method",
+        extract_go,
+        concat!(
+            "package p\n\n",
+            "type T struct{}\n\n",
+            "func (t T) A() { helperB() }\n\n",
+            "func NewT() *T { helperA(); return &T{} }\n\n",
+            "func helperB() {}\n\n",
+            "func helperA() {}\n",
+        ),
+    ),
+];
+
+#[test]
+fn stepdown_fix_settles_when_other_moves_change_caller_order() {
+    for (name, extract, source) in STEPDOWN_AFTER_OTHER_MOVES {
+        let fixed = fix(extract, source);
+
+        assert!(messages(extract, &fixed).is_empty(), "{name}");
+        assert_eq!(fix(extract, &fixed), fixed, "{name}");
+    }
+}
+
+#[test]
+fn stepdown_findings_match_the_helper_moves_fix_makes() {
+    for (name, extract, source) in STEPDOWN_AFTER_OTHER_MOVES {
+        let fixed = fix(extract, source);
+        let mut helpers = vec!["def _a(", "def _b(", "def _register(", "func helperA(", "func helperB("];
+        helpers.retain(|helper| source.contains(helper));
+        let order_in = |text: &str| {
+            let mut order = helpers.clone();
+            order.sort_by_key(|helper| text.find(helper));
+            order
+        };
+
+        let found = messages(extract, source);
+        let reported = found.iter().any(|message| message.contains("out of call order"));
+
+        assert_eq!(reported, order_in(source) != order_in(&fixed), "{name}");
+    }
+}
 
 #[test]
 fn go_helpers_follow_their_first_caller_depth_first() {

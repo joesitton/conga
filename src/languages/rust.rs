@@ -7,9 +7,9 @@
 use std::ops::Range;
 use std::path::Path;
 
-use crate::languages::import_names::{CALL_EFFECT, Names, Statement, with_import_names};
-use crate::languages::syntax::{Node, is_comment, is_semicolon, parse, references, span_end, span_start};
+use crate::load_order::{CALL_EFFECT, Names, Statement, with_import_names};
 use crate::model::{FileLayout, Kind, NameSet, Unit};
+use crate::syntax::{Node, is_comment, is_semicolon, parse, references, span_end, span_start};
 
 /// One item with the attributes and doc comments above it.
 struct Item<'a, 's, 't> {
@@ -68,7 +68,7 @@ fn items<'a, 's, 't>(siblings: &'a [Node<'s, 't>], mut blank_lines: usize) -> Ve
         items.push(Item {
             node,
             nodes: &siblings[first..=index],
-            span: span_start(siblings, first, blank_lines)..span_end(siblings, index),
+            span: span_start(siblings, first, blank_lines)..span_end(siblings, index, is_semicolon),
         });
         blank_lines = 1;
     }

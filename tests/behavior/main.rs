@@ -1,10 +1,10 @@
 //! Behavior tests for conga, in one crate so they share helpers.
 
+mod cli;
 mod config;
-mod import_safety;
+mod go;
 mod javascript;
-mod layout;
-mod planner;
+mod python;
 mod rust;
 mod stepdown;
 mod support;

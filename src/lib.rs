@@ -2,9 +2,13 @@
 
 pub mod cli;
 pub mod config;
+mod files;
 pub mod findings;
 pub mod fix;
 mod glob;
 pub mod languages;
+mod load_order;
 pub mod model;
 pub mod plan;
+mod syntax;
+mod text;

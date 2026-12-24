@@ -3,9 +3,9 @@
 //! Function bodies run later, except those handed to a call (`xs.map(() => ...)`, an IIFE), which the call may run at
 //! once. Methods, constructors and instance fields run when the class is used. Types never run.
 
-use crate::languages::import_names::{CALL_EFFECT, Names};
-use crate::languages::syntax::{Node, unique};
+use crate::load_order::{CALL_EFFECT, Names};
 use crate::model::NameSet;
+use crate::syntax::{Node, unique};
 
 struct Pending<'s, 't> {
     node: Node<'s, 't>,

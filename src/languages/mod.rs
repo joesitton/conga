@@ -5,13 +5,9 @@ use std::path::Path;
 use crate::model::Extractor;
 
 pub mod go;
-mod import_names;
 pub mod javascript;
-mod javascript_names;
 pub mod python;
-mod python_names;
 pub mod rust;
-pub(crate) mod syntax;
 
 pub struct Language {
     /// Also the language's table name in the configuration file; grammars that share rules share a name.
