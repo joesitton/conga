@@ -20,7 +20,7 @@ pub fn fix(extract: Extractor, source: &str) -> String {
 }
 
 pub fn fix_with(extract: Extractor, source: &str, rules: &Rules) -> String {
-    match fixed_source(source, extract, rules) {
+    match fixed_source(source, &extract(source), extract, rules) {
         Ok(fixed) => fixed,
         Err(reason) => panic!("not fixable: {reason}"),
     }
@@ -28,7 +28,7 @@ pub fn fix_with(extract: Extractor, source: &str, rules: &Rules) -> String {
 
 /// Why a source cannot be fixed.
 pub fn refusal(extract: Extractor, source: &str) -> String {
-    match fixed_source(source, extract, &Rules::from(RULES)) {
+    match fixed_source(source, &extract(source), extract, &Rules::from(RULES)) {
         Ok(fixed) => panic!("fixed instead of refused:\n{fixed}"),
         Err(reason) => reason.to_string(),
     }

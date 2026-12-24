@@ -157,9 +157,10 @@ fn check(target: Target, rewriting: bool) -> Result<Report, String> {
     if (language.is_skipped)(&report.path, &report.source) {
         return Ok(report);
     }
-    report.findings = layout_findings(&(language.extract)(&report.source), &rules);
+    let layout = (language.extract)(&report.source);
+    report.findings = layout_findings(&layout, &rules);
     if !report.findings.is_empty() || rewriting {
-        match fixed_source(&report.source, language.extract, &rules) {
+        match fixed_source(&report.source, &layout, language.extract, &rules) {
             Ok(fixed) if fixed == report.source => {}
             Ok(fixed) if is_utf8 => report.fixed = Some(fixed),
             Ok(_) => report.reason = Some("the file is not UTF-8".to_owned()),

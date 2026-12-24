@@ -27,19 +27,21 @@ struct Edit {
 /// One kind of move: the edits it makes to a source with this layout.
 type Step = fn(&str, &FileLayout, &Rules) -> Result<Vec<Edit>, Unfixable>;
 
-pub fn fixed_source(source: &str, extract: Extractor, rules: &Rules) -> Result<String, Unfixable> {
+/// The source in the order the rules ask for; `layout` is what `extract` finds in it.
+pub fn fixed_source(source: &str, layout: &FileLayout, extract: Extractor, rules: &Rules) -> Result<String, Unfixable> {
     let newlines = source.matches('\n').count();
     if newlines == 0 || newlines != source.matches("\r\n").count() {
-        return reordered(source, extract, rules);
+        return reordered(source, layout, extract, rules);
     }
     // Every line ends the Windows way: reorder with plain newlines, then restore them.
-    let fixed = reordered(&source.replace("\r\n", "\n"), extract, rules)?;
+    let plain = source.replace("\r\n", "\n");
+    let fixed = reordered(&plain, &extract(&plain), extract, rules)?;
     Ok(fixed.replace('\n', "\r\n"))
 }
 
-fn reordered(source: &str, extract: Extractor, rules: &Rules) -> Result<String, Unfixable> {
+fn reordered(source: &str, layout: &FileLayout, extract: Extractor, rules: &Rules) -> Result<String, Unfixable> {
     let steps: [Step; 4] = [member_edits, kind_edits, declaration_edits, constructor_edits];
-    let fixed = after_steps(source, &extract(source), &steps, extract, rules)?;
+    let fixed = after_steps(source, layout, &steps, extract, rules)?;
     if code_lines(source) != code_lines(&fixed) {
         return Err(refusal("reordering would change more than declaration order"));
     }
