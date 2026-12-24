@@ -32,8 +32,19 @@ tree-sitter-rust = "=0.24.2"
 tree-sitter-typescript = "=0.23.2"
 unicode-normalization = "0.1"
 
+# musl's own allocator makes conga about three times slower; `override` covers tree-sitter's C code too.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "3.7", features = ["override"] }
+
 [dev-dependencies]
 tempfile = "3.27"
+
+# Where `cargo binstall` finds the binaries that .github/workflows/release.yml uploads.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/conga-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+disabled-strategies = ["quick-install", "compile"]
 
 [lints.rust]
 unsafe_code = "forbid"

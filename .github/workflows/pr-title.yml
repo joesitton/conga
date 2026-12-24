@@ -1,0 +1,25 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  # A squash merge uses the title as the commit subject, and Release Please skips subjects it cannot read.
+  # Needs the repository's squash commit title set to the pull request title; by default, a pull request with one
+  # commit uses that commit's subject instead.
+  check:
+    name: Conventional title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='build|chore|ci|deps|docs|feat|fix|perf|refactor|revert|test'
+          if ! grep -qE "^($types)(\([a-z0-9-]+\))?!?: [^ ]" <<< "$TITLE"; then
+            echo "::error::Start the title with a type, such as 'feat: ' or 'fix: '. Types: ${types//|/, }"
+            exit 1
+          fi

@@ -2,6 +2,7 @@
 
 # Rust
 /target/
+/dist/
 
 # Agents and editors
 .cortexkit/

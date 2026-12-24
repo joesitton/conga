@@ -28,10 +28,29 @@ you know where to look in any file, and nobody has to think about it in review.
 
 ## Install
 
-Needs [Rust](https://rustup.rs) 1.100 or later and a C compiler.
+Each [release](https://github.com/joesitton/conga/releases) has binaries for Linux and macOS, on
+x86_64 and ARM. Pick your target, such as `aarch64-apple-darwin`, `x86_64-apple-darwin`,
+`aarch64-unknown-linux-musl` or `x86_64-unknown-linux-musl`, and unpack it into a directory on
+your `PATH`:
 
 ```sh
-cargo install --git https://github.com/joesitton/conga
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/joesitton/conga/releases/latest/download/conga-aarch64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin conga
+```
+
+Or let a tool pick it:
+
+```sh
+mise use -g github:joesitton/conga
+cargo binstall --git https://github.com/joesitton/conga conga-cli
+```
+
+The macOS binaries are not signed by Apple, so macOS may block one you download in a browser.
+
+To build it yourself, you need [Rust](https://rustup.rs) 1.100 or later and a C compiler:
+
+```sh
+cargo install --locked --git https://github.com/joesitton/conga
 ```
 
 ## Use
@@ -86,6 +105,14 @@ make lint test  # run every check
 ```
 
 Some tests also run `node`, `python3` or `golangci-lint`, and check less without them.
+
+Start pull request titles with a type, such as `feat: ` or `fix: `, and squash-merge them.
+Release Please turns those titles into a release pull request with the next version and the
+changelog. Merging that one publishes the release.
+
+If a release build fails, use "Re-run failed jobs", not "Re-run all jobs": a full rerun does not
+find the release again and leaves it a draft. To recover from that, delete the draft, put the
+`autorelease: pending` label back on the release pull request, and rerun the workflow.
 
 ## License
 
