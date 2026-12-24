@@ -2,7 +2,7 @@
 
 **Puts your declarations in line:** public before private, callers above their helpers.
 
-Works on Python, Go, JavaScript, TypeScript and Rust. It checks, and it fixes.
+It checks, and it fixes.
 
 ```diff
 -def _load(path):
@@ -26,32 +26,25 @@ is below, in the order you'd need it.
 This is a convention, like a formatter's. It won't make code faster or more correct, but
 you know where to look in any file, and nobody has to think about it in review.
 
+## Languages
+
+| Language | Files | Public means | Types first | Call order | Setup last |
+| --- | --- | --- | :---: | :---: | :---: |
+| Python | `.py` | no leading `_` | ✅ | ✅ | ✅ |
+| Go | `.go` | uppercase name | ✅ | ✅ | ✅ |
+| JavaScript | `.js` `.jsx` `.mjs` `.cjs` | exported | ✅ | ✅ | |
+| TypeScript | `.ts` `.tsx` `.mts` `.cts` | exported | ✅ | ✅ | |
+| Rust | `.rs` | `pub`, `pub(crate)` | ✅ | ✅ | ✅ |
+
 ## Install
-
-Each [release](https://github.com/joesitton/conga/releases) has binaries for Linux and macOS, on
-x86_64 and ARM. Pick your target, such as `aarch64-apple-darwin`, `x86_64-apple-darwin`,
-`aarch64-unknown-linux-musl` or `x86_64-unknown-linux-musl`, and unpack it into a directory on
-your `PATH`:
-
-```sh
-mkdir -p ~/.local/bin
-curl -fsSL https://github.com/joesitton/conga/releases/latest/download/conga-aarch64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin conga
-```
-
-Or let a tool pick it:
 
 ```sh
 mise use -g github:joesitton/conga
 cargo binstall --git https://github.com/joesitton/conga conga-cli
+cargo install --locked --git https://github.com/joesitton/conga # from source
 ```
 
-The macOS binaries are not signed by Apple, so macOS may block one you download in a browser.
-
-To build it yourself, you need [Rust](https://rustup.rs) 1.100 or later and a C compiler:
-
-```sh
-cargo install --locked --git https://github.com/joesitton/conga
-```
+Or download a Linux or macOS binary from the [releases](https://github.com/joesitton/conga/releases).
 
 ## Use
 
@@ -61,22 +54,8 @@ conga --diff src    # preview the fix
 conga --fix src     # reorder files in place
 ```
 
-Add `--format json` for machine-readable findings. `reason` says why a file can't be
-fixed; `line` is `null` when the whole file is the problem.
-
-Exit codes: 0 when nothing is left to do, 1 for findings, files that can't be fixed
-or changes that `--diff` shows, and 2 for a wrong option, path or configuration.
-
-To check only the files in each commit, call it from a git hook. With
-[lefthook](https://lefthook.dev), in `lefthook.yml`:
-
-```yaml
-pre-commit:
-  jobs:
-    - name: declaration order
-      glob: "*.{py,go,js,jsx,mjs,cjs,ts,mts,cts,tsx,rs}"
-      run: conga {staged_files}
-```
+Add `--format json` for scripts. Exits 0 when all is in line, 1 when something is out of
+order, and 2 on errors.
 
 ## What it does
 
