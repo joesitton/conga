@@ -1,7 +1,8 @@
 //! The command: its modes, the files it finds, its output, and fixes that treat every language alike.
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::io::{self, Write};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::Command;
 
 use conga::languages::go::extract_go;
@@ -150,6 +151,32 @@ fn cli_stops_on_a_path_that_does_not_exist() {
 }
 
 #[test]
+fn cli_names_the_first_unreadable_file_and_fixes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name);
+    for name in ["a.go", "b.go", "c.go", "d.go"] {
+        fs::write(path(name), GO_DISORDER).unwrap();
+    }
+    for name in ["b.go", "c.go"] {
+        fs::set_permissions(path(name), fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    if fs::read(path("b.go")).is_ok() {
+        // Root can read every file.
+        writeln!(io::stderr(), "skipped: file permissions do not apply to this user").unwrap();
+        return;
+    }
+
+    let run = conga(&["--fix"], directory.path());
+
+    assert_eq!(run.code, Some(2));
+    assert!(run.err.contains("b.go: Permission denied"), "{}", run.err);
+    assert!(!run.err.contains("c.go"), "{}", run.err);
+    for name in ["a.go", "d.go"] {
+        assert_eq!(fs::read_to_string(path(name)).unwrap(), GO_DISORDER, "{name}");
+    }
+}
+
+#[test]
 fn cli_accepts_a_file_that_is_not_utf8_when_it_needs_no_fix() {
     let directory = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &[u8]| fs::write(directory.path().join(name), text).unwrap();
@@ -203,6 +230,37 @@ fn cli_checks_every_path_it_is_given() {
     let check = conga(&[first.to_str().unwrap()], &second);
 
     assert_in_order(&check.out, &["a.go:3:", "b.go:3:"]);
+}
+
+#[test]
+fn cli_reports_many_files_in_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let names: Vec<String> = (100..200).map(|number| format!("{number}.go")).collect();
+    for (index, name) in names.iter().enumerate() {
+        // The first files take the longest, so they finish out of order.
+        let source = format!("{GO_DISORDER}{}", "\nfunc B() {}\n".repeat(200 - 2 * index));
+        fs::write(directory.path().join(name), source).unwrap();
+    }
+
+    let check = conga(&[], directory.path());
+
+    assert_eq!(check.out.lines().count(), names.len());
+    let markers: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_in_order(&check.out, &markers);
+}
+
+#[test]
+fn cli_checks_deeply_nested_code() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("deep.js");
+    let depth = 4000;
+    fs::write(
+        &target,
+        format!("const {}a{} = b\n", "[".repeat(depth), "]".repeat(depth)),
+    )
+    .unwrap();
+
+    assert_eq!(conga(&[], &target).code, Some(0));
 }
 
 #[test]
