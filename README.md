@@ -83,15 +83,7 @@ make setup      # install the git hooks (needs uv)
 make lint test  # run every check
 ```
 
-Some tests also run `node`, `python3` or `golangci-lint`, and check less without them.
-
-Start pull request titles with a type, such as `feat: ` or `fix: `, and squash-merge them.
-Release Please turns those titles into a release pull request with the next version and the
-changelog. Merging that one publishes the release.
-
-If a release build fails, use "Re-run failed jobs", not "Re-run all jobs": a full rerun does not
-find the release again and leaves it a draft. To recover from that, delete the draft, put the
-`autorelease: pending` label back on the release pull request, and rerun the workflow.
+Start pull request titles with a type, such as `feat:` or `fix:`.
 
 ## License
 
