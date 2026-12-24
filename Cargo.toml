@@ -6,7 +6,7 @@ license = "MIT"
 repository = "https://github.com/joesitton/conga"
 readme = "README.md"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.100"
 publish = false
 
 [lib]

@@ -19,7 +19,7 @@ Works on Python, Go, JavaScript, TypeScript and Rust. It checks, and it fixes.
 
 ## Install
 
-Needs [Rust](https://rustup.rs) 1.90 or later and a C compiler.
+Needs [Rust](https://rustup.rs) 1.100 or later and a C compiler.
 
 ```sh
 cargo install --git https://github.com/joesitton/conga
