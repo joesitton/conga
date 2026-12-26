@@ -1,0 +1,62 @@
+# Managed by stan. Change stan.toml instead.
+name: stan
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run before it. On the main branch each push gets its own run, because GitHub
+# would drop one that is still waiting, and nothing would search its commits for secrets.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+      - run: MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.2.1 -- stan check
+      - run: mise run lint
+      - run: mise run typecheck
+      - run: mise run test
+
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          install_args: betterleaks
+      - name: Look for secrets in the new commits
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          range=HEAD
+          if git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then range="$BEFORE..HEAD"; fi
+          set -e
+          diff=$(mktemp)
+          trap 'rm -f "$diff"' EXIT
+          git log --patch --diff-merges=remerge "$range" --text --no-textconv --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ -- ':(glob)**' > "$diff"
+          mise exec betterleaks -- betterleaks stdin --git-diff --redact --no-banner --no-allow-signatures --log-level error < "$diff"

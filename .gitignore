@@ -1,10 +1,10 @@
+# stan:start
+# Managed by stan. Change stan.toml instead.
 .DS_Store
-
-# Rust
-/target/
-/dist/
-
-# Agents and editors
+.idea/
 .cortexkit/
 .codebase-memory/
-.idea/
+lefthook-local.yml
+dist/
+/target/
+# stan:end

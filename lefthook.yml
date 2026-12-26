@@ -1,16 +1,34 @@
-# Git hooks; install them with `make setup`. They only call make targets.
-# `git commit --no-verify` and `git push --no-verify` skip them.
-min_version: 2.2.4
+# Managed by stan. Change stan.toml instead.
+# `mise run setup` installs these hooks. `git commit --no-verify` and `git push --no-verify` skip them.
+min_version: 2.3.3
 assert_lefthook_installed: true
-lefthook: uv tool run --from lefthook==2.3.2 lefthook
+lefthook: mise exec lefthook -- lefthook
 
+# git tells a hook which repo it runs in. Without the unset, a test that makes a repo of its own could change this one.
 pre-commit:
   jobs:
-    - name: Rust files
-      glob: ["**/*.rs", "*.toml", "Cargo.lock"]
-      run: make lint
+    - name: lint
+      run: unset $(git rev-parse --local-env-vars) && mise run lint
+    - name: secrets
+      run: |
+        set -e
+        diff=$(mktemp)
+        trap 'rm -f "$diff"' EXIT
+        git diff --cached --text --no-textconv --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ -- ':(glob)**' > "$diff"
+        mise exec betterleaks -- betterleaks stdin --git-diff --redact --no-banner --no-allow-signatures --log-level error < "$diff"
+    - name: drift
+      run: |
+        MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.2.1 -- stan check
+
+commit-msg:
+  jobs:
+    - name: message
+      skip: [merge]
+      run: mise exec committed -- committed --commit-file {1}
 
 pre-push:
   jobs:
-    - name: all checks
-      run: make lint test
+    - name: typecheck
+      run: unset $(git rev-parse --local-env-vars) && mise run typecheck
+    - name: test
+      run: unset $(git rev-parse --local-env-vars) && mise run test

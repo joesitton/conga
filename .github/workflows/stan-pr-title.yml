@@ -1,0 +1,39 @@
+# Managed by stan. Change stan.toml instead.
+name: stan PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          install_args: committed
+      # A squash merge makes the title the subject of its commit. `stan check --github` reports it when GitHub is set up
+      # to use something else.
+      - name: Check the title
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if test "$AUTHOR" = "dependabot[bot]"; then
+            echo "Dependabot writes its own titles, and some are too long."
+            exit 0
+          fi
+          printf '%s\n' "$TITLE" | mise exec committed -- committed --commit-file -

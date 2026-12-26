@@ -1,0 +1,6 @@
+# The tests run these on code that conga has reordered. Without them, those tests check less.
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0"
+node = "24"
+python = "3.14"

@@ -1,0 +1,5 @@
+# The oldest version conga supports; keep it the same as rust-version in Cargo.toml.
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
