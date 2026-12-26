@@ -1,3 +1,5 @@
+//! The `conga` program.
+
 use std::process::ExitCode;
 
 #[cfg(target_env = "musl")]

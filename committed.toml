@@ -1,0 +1,20 @@
+# Managed by stan. Change stan.toml instead.
+allowed_types = [
+    "build",
+    "chore",
+    "ci",
+    "deps",
+    "docs",
+    "feat",
+    "fix",
+    "perf",
+    "refactor",
+    "revert",
+    "test",
+]
+imperative_subject = false
+line_length = 0
+no_fixup = false
+style = "conventional"
+subject_capitalized = false
+subject_length = 72

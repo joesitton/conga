@@ -39,7 +39,7 @@ mimalloc = { version = "3.7", features = ["override"] }
 [dev-dependencies]
 tempfile = "3.27"
 
-# Where `cargo binstall` finds the binaries that .github/workflows/release.yml uploads.
+# Where `cargo binstall` finds the binaries that .github/workflows/stan-release.yml uploads.
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/conga-{ target }{ archive-suffix }"
 bin-dir = "{ bin }{ binary-ext }"

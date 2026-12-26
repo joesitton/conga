@@ -1,0 +1,16 @@
+# How stan sets up this repo. After a change here, run stan apply.
+version = "0.2.1"
+preset = "base"
+languages = ["rust"]
+features = ["hooks", "ci", "agents", "secrets", "dependencies", "releases"]
+addons = ["docs", "cli"]
+
+[ci]
+macos = true
+
+[releases]
+binary = "conga"
+
+# conga checks its own code with the version in this checkout.
+[own_build]
+conga = "cargo run --locked --quiet --"

@@ -1,0 +1,92 @@
+# Managed by stan. Change stan.toml instead.
+[tools]
+"aqua:rhysd/actionlint" = "1.7.12"
+ast-grep = "0.51.4"
+betterleaks = "2.0.3"
+committed = "1.1.12"
+lefthook = "2.3.3"
+zizmor = "1.33.1"
+
+[tasks.format]
+description = "Fix and format the code"
+run = [
+    "cargo run --locked --quiet -- --fix . || test $? -eq 1",
+    "cargo-fmt fmt --all -- --config-path rustfmt.toml",
+]
+
+[tasks.lint]
+description = "Run every lint check"
+run = ["mise run --jobs 1 --continue-on-error --output keep-order lint:rustfmt ::: lint:clippy ::: lint:ast-grep ::: lint:conga ::: lint:actionlint ::: lint:zizmor ::: lint:git-grep-ignore-reason ::: lint:git-grep-least-permissions ::: lint:git-grep-lint ::: lint:git-grep-suppression-reason-rust"]
+
+[tasks."lint:actionlint"]
+hide = true
+run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false -c core.precomposeUnicode=false grep --untracked --no-recurse-submodules --no-color -lz -e '' -- ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml' > "$list" || test $? -eq 1; } && xargs -0 -r actionlint -shellcheck= -pyflakes= -config-file /dev/null < "$list""""]
+
+[tasks."lint:ast-grep"]
+hide = true
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.2.1 -- stan lint ast-grep"]
+
+[tasks."lint:clippy"]
+hide = true
+run = ["CLIPPY_CONF_DIR=. RUSTC_WRAPPER= cargo-clippy clippy --locked --workspace --all-targets -- -D warnings -F unsafe_code -D clippy::cognitive_complexity && CLIPPY_CONF_DIR=. RUSTC_WRAPPER= cargo-clippy clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe_code -D clippy::cognitive_complexity"]
+
+[tasks."lint:conga"]
+hide = true
+run = ["cargo run --locked --quiet -- ."]
+
+[tasks."lint:git-grep-ignore-reason"]
+hide = true
+run = ['''if git grep --untracked -nE 'zizmor: *ignore\[[^]]*\][[:space:]]*$' -- ':(glob).github/**/*.yml' ':(glob).github/**/*.yaml' ':(glob)**/action.yml' ':(glob)**/action.yaml'; then echo 'Say why after the brackets, such as: zizmor: ignore[unpinned-uses] released together with this repo'; exit 1; else test $? -eq 1; fi''']
+
+[tasks."lint:git-grep-least-permissions"]
+hide = true
+run = ["if git grep --untracked -nE '^[^#]*write-all' -- ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml'; then echo 'Name each permission that the job needs, such as: contents: read'; exit 1; else test $? -eq 1; fi"]
+
+[tasks."lint:git-grep-lint"]
+hide = true
+run = ['''if git grep --untracked -nE 'rustc-env=CLIPPY_' -- ':(glob)**/*.rs'; then echo 'A build script can'\''t change what Clippy checks. Delete this line.'; exit 1; else test $? -eq 1; fi''']
+
+[tasks."lint:git-grep-suppression-reason-rust"]
+hide = true
+run = ["if git grep --untracked -nE 'suppression-reason-rust' -- ':(glob)**/*.rs'; then echo 'This rule cannot be silenced. Give each attribute a reason instead.'; exit 1; else test $? -eq 1; fi"]
+
+[tasks."lint:rustfmt"]
+hide = true
+run = ["cargo-fmt fmt --all --check -- --config-path rustfmt.toml"]
+
+[tasks."lint:zizmor"]
+hide = true
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.2.1 -- stan lint zizmor"]
+
+[tasks.package]
+description = "Build a release archive and its checksum in dist"
+run = ["""
+set -e
+binary='conga'
+target="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+name="$binary-$target.tar.gz"
+cargo build --release --locked --target "$target" --bin "$binary"
+mkdir -p dist
+set --
+for file in LICENSE*; do
+  if test -f "$file"; then set -- "$@" "$file"; fi
+done
+COPYFILE_DISABLE=1 tar -czf "dist/$name" "$@" -C "target/$target/release" "$binary"
+cd dist
+shasum -a 256 "$name" > "$name.sha256"
+"""]
+
+[tasks.setup]
+description = "Install the git hooks"
+run = ["lefthook install"]
+
+[tasks.test]
+description = "Run the tests"
+run = ["cargo test --locked --workspace"]
+
+[tasks.typecheck]
+description = "Check the types"
+run = [
+    "cargo check --locked --workspace --all-targets",
+    '''list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath=false -c core.precomposeUnicode=false grep --untracked --no-recurse-submodules --no-color -l -e '' -- ':(glob)**/*.rs' > "$list" || test $? -eq 1; } && cd -P . && root=$PWD && if cargo-fmt fmt --all -- --check --verbose --config disable_all_formatting=false | sed -n 's/^Formatting //p' | tr '\n' '\0' | xargs -0 -r realpath | while IFS= read -r file; do printf '%s\n' "${file#"$root/"}"; done | grep -vxFf - "$list"; then echo 'No mod line leads to these files, or only one with #[rustfmt::skip]. Without a mod line, Cargo skips a file: add one, or delete the file. With #[rustfmt::skip], move that to the items in the file. Generated code, a file that only a macro reads and code that nobody builds go in exclude in stan.toml.'; exit 1; fi''',
+]

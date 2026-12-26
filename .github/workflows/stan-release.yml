@@ -1,19 +1,20 @@
-name: Release
+# Managed by stan. Change stan.toml instead.
+name: stan release
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
 
 permissions: {}
 
 # Runs that overlap could update the release pull request from old versions.
 concurrency:
-  group: release
+  group: ${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
-  # Keeps a release pull request up to date. Merging that one creates the tag and a draft release.
-  # Needs the repository setting "Allow GitHub Actions to create and approve pull requests".
+  # Keeps a release pull request up to date. Merging that one creates the tag and a draft release. `stan check --github`
+  # reports it when GitHub doesn't let a workflow open pull requests.
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
@@ -44,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each target builds on its own kind of machine, so the binary can also run there.
+        # Each target builds on its own kind of machine, so the program can also run there.
         include:
           - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
@@ -53,25 +54,39 @@ jobs:
     env:
       TAG: ${{ needs.release-please.outputs.tag_name }}
       TARGET: ${{ matrix.target }}
+      # Without this, mise would install every tool of the repo before it runs the command.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
           persist-credentials: false
 
-      - name: Install Rust
-        run: rustup toolchain install 1.100 --profile minimal --target "$TARGET" && rustup default 1.100
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          install: false
+          cache: false
 
-      - name: Install the C compiler for static binaries
+      # The repo's rust-toolchain.toml says which version.
+      - name: Install Rust
+        run: rustup toolchain install && rustup target add "$TARGET"
+
+      - name: Install the C compiler for static programs
         if: ${{ runner.os == 'Linux' }}
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
 
-      - run: make package TARGET="$TARGET"
+      - run: mise run package
 
+      # Cargo knows the version of every program, also of one that can't print its own.
       - name: Check the version
-        run: test "$("target/$TARGET/release/conga" --version)" = "conga ${TAG#v}"
+        run: |
+          id=$(cargo pkgid --locked)
+          test "${id##*[#@]}" = "${TAG#v}"
 
+      # In a private repo, GitHub only allows this on its Enterprise Cloud plan.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: ${{ !github.event.repository.private }}
         with:
           subject-path: dist/*.tar.gz
 

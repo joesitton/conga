@@ -78,10 +78,14 @@ rules = ["kind", "visibility", "setup"] # leaves out "stepdown"
 
 ## Develop
 
+You need Rust and [mise](https://mise.jdx.dev), which installs the other tools.
+
 ```sh
-make setup      # install the git hooks (needs uv)
-make lint test  # run every check
+mise run setup  # install the git hooks
+mise run lint && mise run typecheck && mise run test
 ```
+
+[stan](https://github.com/joesitton/stan) generates the setup from `stan.toml`.
 
 Start pull request titles with a type, such as `feat:` or `fix:`.
 

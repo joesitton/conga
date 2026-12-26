@@ -1,0 +1,9 @@
+# Managed by stan. Change stan.toml instead.
+[go]
+rules = []
+
+[javascript]
+rules = []
+
+[python]
+rules = []
