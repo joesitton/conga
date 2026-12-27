@@ -18,7 +18,7 @@ pre-commit:
         mise exec betterleaks -- betterleaks stdin --git-diff --redact --no-banner --no-allow-signatures --log-level error < "$diff"
     - name: drift
       run: |
-        MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.3.0 -- stan check
+        MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.3.1 -- stan check
 
 commit-msg:
   jobs:

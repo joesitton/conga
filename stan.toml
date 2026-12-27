@@ -1,5 +1,5 @@
 # How stan sets up this repo. After a change here, run stan apply.
-version = "0.3.0"
+version = "0.3.1"
 preset = "base"
 languages = ["rust"]
 features = ["hooks", "ci", "agents", "secrets", "dependencies", "releases"]
