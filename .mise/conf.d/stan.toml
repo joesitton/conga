@@ -24,7 +24,7 @@ run = ["""list=$(mktemp) && trap 'rm -f "$list"' EXIT && { git -c core.quotePath
 
 [tasks."lint:ast-grep"]
 hide = true
-run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.2.1 -- stan lint ast-grep"]
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.3.1 -- stan lint ast-grep"]
 
 [tasks."lint:clippy"]
 hide = true
@@ -56,7 +56,7 @@ run = ["cargo-fmt fmt --all --check -- --config-path rustfmt.toml"]
 
 [tasks."lint:zizmor"]
 hide = true
-run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.2.1 -- stan lint zizmor"]
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.3.1 -- stan lint zizmor"]
 
 [tasks.package]
 description = "Build a release archive and its checksum in dist"
@@ -79,6 +79,11 @@ shasum -a 256 "$name" > "$name.sha256"
 [tasks.setup]
 description = "Install the git hooks"
 run = ["lefthook install"]
+
+[tasks.stan]
+description = "Run stan, such as mise run stan explain pathlib"
+raw_args = true
+run = ["MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.3.1 -- stan"]
 
 [tasks.test]
 description = "Run the tests"
