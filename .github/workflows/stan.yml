@@ -31,7 +31,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
-      - run: MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.2.1 -- stan check
+      - run: MISE_VERSIONS_HOST_EXCLUDE=joesitton/stan mise exec github:joesitton/stan@0.3.0 -- stan check
       - run: mise run lint
       - run: mise run typecheck
       - run: mise run test
